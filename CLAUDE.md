@@ -9,7 +9,7 @@ Stack: Python · yfinance · NewsAPI · Anthropic Claude · Gmail SMTP
 |---|---|
 | `agent.py` | CLI: schedule, orchestration, Gmail send |
 | `market.py` | FX, prices, benchmarks, events, allocation drift |
-| `history.py` | `data/history.csv`: append a day's row, portfolio index, value change since the first row |
+| `history.py` | `data/history.csv`: append a day's row, portfolio index (recent rows recomputed each run), value change since the first row |
 | `charts.py` | Matplotlib charts for the email; sector, region and currency exposure |
 | `portfolio_io.py` | Loads `data/` files (portfolio, targets, cashflows, unmapped ISINs) and the send cadence |
 | `metrics.py` | Sharpe/beta/momentum/look-through |

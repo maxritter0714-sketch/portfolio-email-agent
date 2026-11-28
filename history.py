@@ -31,47 +31,133 @@ def _read_history() -> list[dict]:
         return list(csv.DictReader(fh))
 
 
-def _last_indexed_row(rows: list[dict]) -> dict | None:
-    """Most recent scheduled row that carries a portfolio index value."""
-    indexed = [
+def _indexed_rows(rows: list[dict]) -> list[dict]:
+    """Scheduled rows that carry a portfolio index value, oldest first."""
+    return [
         r for r in rows
         if r.get("source", "scheduled") == "scheduled"
         and r.get("date")
         and _is_float(r.get("port_index"))
     ]
+
+
+def _last_indexed_row(rows: list[dict]) -> dict | None:
+    """Most recent scheduled row that carries a portfolio index value."""
+    indexed = _indexed_rows(rows)
     return indexed[-1] if indexed else None
+
+
+# The last REPAIR_ROWS indexed rows are recomputed from final closes on every
+# run, so a close that was missing or not yet final when a row was written
+# heals the next day instead of staying in the chain for good (ADR-025).
+REPAIR_ROWS = 10
+
+
+def _repair_anchor(indexed: list[dict]) -> dict:
+    """The row the recent rows are chained from; it and everything before it stay fixed."""
+    return indexed[-(REPAIR_ROWS + 1)] if len(indexed) > REPAIR_ROWS else indexed[0]
 
 
 def next_portfolio_index(
     positions: list[dict], fx_rates: dict[str, float], today: date | None = None,
 ) -> float:
-    """Chain the portfolio's EUR price return since the last indexed history row.
+    """The portfolio's EUR price index for `today`, chained from the repair anchor row.
 
     Deposits and withdrawals don't move the index: the return is measured on
     the current holdings' share counts, held constant over the period. Trades
     inside the period are therefore only approximated. Starts at 100.
     """
     today = today or date.today()
-    last = _last_indexed_row(_read_history())
-    if last is None:
+    indexed = _indexed_rows(_read_history())
+    if not indexed:
         return 100.0
-    last_index = float(last["port_index"])
-    since = pd.Timestamp(last["date"])
-    if since.date() >= today:
-        return last_index
+    last = indexed[-1]
+    if pd.Timestamp(last["date"]).date() >= today:
+        return float(last["port_index"])
+    anchor = _repair_anchor(indexed)
+    return _chained_index(positions, fx_rates, float(anchor["port_index"]),
+                          pd.Timestamp(anchor["date"]))
 
-    moves = _period_moves(positions, fx_rates, since)
+
+def repaired_index(positions: list[dict], fx_rates: dict[str, float]) -> dict[str, float]:
+    """port_index for each row after the repair anchor, recomputed from this run's closes.
+
+    A recomputed value more than MAX_INDEX_MOVE away from the stored one is
+    left out: a bad price in this run must not rewrite good rows.
+    """
+    indexed = _indexed_rows(_read_history())
+    if len(indexed) < 2:
+        return {}
+    anchor = _repair_anchor(indexed)
+    anchor_index, since = float(anchor["port_index"]), pd.Timestamp(anchor["date"])
+    repaired = {}
+    for row in indexed[indexed.index(anchor) + 1:]:
+        new = _chained_index(positions, fx_rates, anchor_index, since,
+                             until=pd.Timestamp(row["date"]))
+        old = float(row["port_index"])
+        if old and abs(new / old - 1) > MAX_INDEX_MOVE:
+            log.warning("History: index for %s not repaired, %.2f -> %.2f is implausible",
+                        row["date"], old, new)
+            continue
+        repaired[row["date"]] = round(new, 4)
+    return repaired
+
+
+def write_index_repairs(repaired: dict[str, float]) -> int:
+    """Store recomputed port_index values on their scheduled rows; returns how many changed."""
+    rows = _read_history()
+    changed = 0
+    for row in rows:
+        new = repaired.get(row.get("date", ""))
+        if (new is None or row.get("source", "scheduled") != "scheduled"
+                or not _is_float(row.get("port_index"))):
+            continue
+        if abs(float(row["port_index"]) - new) >= 0.005:
+            row["port_index"] = new
+            changed += 1
+    if changed:
+        with open(_HISTORY_PATH, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(_HISTORY_COLS), extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+    return changed
+
+
+def stale_holdings(positions: list[dict], day: date) -> list[tuple[str, date]]:
+    """(ticker, date of its latest close) for each holding whose closes end before `day`.
+
+    A run that values such a holding at an older close understates that day's
+    move; the next run's repair fixes the row once the close is in.
+    """
+    stale = []
+    for p in positions:
+        close = market.cached_closes(p["ticker"])
+        if close is None or close.empty:
+            continue
+        last = pd.Timestamp(close.index[-1]).date()
+        if last < day:
+            stale.append((p["ticker"], last))
+    return stale
+
+
+def _chained_index(
+    positions: list[dict], fx_rates: dict[str, float], anchor_index: float,
+    since: pd.Timestamp, until: pd.Timestamp | None = None,
+) -> float:
+    """`anchor_index` times the holdings' EUR price return from `since` to `until` (default: latest)."""
+    moves = _period_moves(positions, fx_rates, since, until)
     start_value = sum(start for _, start, _ in moves)
     end_value = sum(end for _, _, end in moves)
     if not start_value:
-        return last_index
-    return last_index * end_value / start_value
+        return anchor_index
+    return anchor_index * end_value / start_value
 
 
 def _period_moves(
     positions: list[dict], fx_rates: dict[str, float], since: pd.Timestamp,
+    until: pd.Timestamp | None = None,
 ) -> list[tuple[str, float, float]]:
-    """(ticker, EUR value at `since`, EUR value at the latest close) per holding priced at both ends."""
+    """(ticker, EUR value at `since`, EUR value at `until` or the latest close) per holding priced at both ends."""
     moves = []
     for p in positions:
         close = market.cached_closes(p["ticker"])
@@ -81,8 +167,9 @@ def _period_moves(
         before = eur[eur.index <= since]
         if before.empty:
             continue
+        upto = eur if until is None else eur[eur.index <= until]
         moves.append((p["ticker"], p["shares"] * float(before.iloc[-1]),
-                      p["shares"] * float(eur.iloc[-1])))
+                      p["shares"] * float(upto.iloc[-1])))
     return moves
 
 

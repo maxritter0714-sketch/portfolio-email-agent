@@ -1120,6 +1120,58 @@ def test_record_history_writes_nothing_after_an_implausible_jump(monkeypatch):
     assert blockers == ["portfolio index moved +380%"]
 
 
+_REPAIR_IDX = pd.to_datetime(["2026-11-16", "2026-11-17", "2026-11-18"])
+
+
+def _repair_setup(tmp_path, monkeypatch, stored):
+    hist = tmp_path / "history.csv"
+    _write_history(hist, [
+        {"date": d, "source": "scheduled", "port_index": i}
+        for d, i in zip(["2026-11-16", "2026-11-17", "2026-11-18"], stored, strict=True)
+    ])
+    monkeypatch.setattr(history, "_HISTORY_PATH", hist)
+    monkeypatch.setattr(market, "_hist_cache", {"AAA": pd.Series([10.0, 9.0, 9.9], index=_REPAIR_IDX)})
+    return [{"ticker": "AAA", "shares": 5.0, "currency": "EUR"}]
+
+
+def test_repaired_index_recomputes_a_row_that_missed_a_move(tmp_path, monkeypatch):
+    # The 17 Nov run missed the -10% close and stored 100; final closes say 90.
+    positions = _repair_setup(tmp_path, monkeypatch, [100, 100, 110])
+    assert history.repaired_index(positions, {"EUR": 1.0}) == {"2026-11-17": 90.0, "2026-11-18": 99.0}
+    assert history.write_index_repairs({"2026-11-17": 90.0, "2026-11-18": 99.0}) == 2
+    rows = history._read_history()
+    assert [float(r["port_index"]) for r in rows] == [100.0, 90.0, 99.0]
+
+
+def test_repaired_index_leaves_an_implausible_recompute_out(tmp_path, monkeypatch):
+    positions = _repair_setup(tmp_path, monkeypatch, [100, 400, 99])
+    assert history.repaired_index(positions, {"EUR": 1.0}) == {"2026-11-18": 99.0}
+
+
+def test_next_portfolio_index_chains_from_the_repair_anchor(tmp_path, monkeypatch):
+    # The drifted 18 Nov value (110) is not carried into the new row.
+    positions = _repair_setup(tmp_path, monkeypatch, [100, 100, 110])
+    market._hist_cache["AAA"] = pd.Series(
+        [10.0, 9.0, 9.9, 10.5], index=_REPAIR_IDX.append(pd.to_datetime(["2026-11-19"])))
+    result = history.next_portfolio_index(positions, {"EUR": 1.0}, today=real_date(2026, 11, 19))
+    assert result == pytest.approx(105.0)
+
+
+def test_repair_anchor_keeps_older_rows_fixed():
+    rows = [{"date": f"2026-10-{d:02d}"} for d in range(1, 15)]
+    assert history._repair_anchor(rows) == rows[-(history.REPAIR_ROWS + 1)]
+    assert history._repair_anchor(rows[:3]) == rows[0]
+
+
+def test_stale_holdings_names_a_close_missing_for_the_pricing_day(monkeypatch):
+    monkeypatch.setattr(market, "_hist_cache", {
+        "OLD": pd.Series([1.0], index=pd.to_datetime(["2026-11-18"])),
+        "NEW": pd.Series([1.0], index=pd.to_datetime(["2026-11-19"])),
+    })
+    positions = [{"ticker": "OLD"}, {"ticker": "NEW"}, {"ticker": "NONE"}]
+    assert history.stale_holdings(positions, real_date(2026, 11, 19)) == [("OLD", real_date(2026, 11, 18))]
+
+
 def test_history_chart_skips_rows_without_index(tmp_path, monkeypatch):
     hist = tmp_path / "history.csv"
     _write_history(hist, [
@@ -1167,6 +1219,7 @@ def test_history_row_carries_the_issue_of_the_pricing_day(monkeypatch):
     monkeypatch.setattr(agent, "sp500_index_close", lambda: friday)
     monkeypatch.setattr(agent, "next_portfolio_index", lambda *a, **k: 100.0)
     monkeypatch.setattr(agent, "index_jump_blocker", lambda *a, **k: None)
+    monkeypatch.setattr(agent, "repaired_index", lambda *a, **k: {})
     monkeypatch.setattr(
         agent, "append_history",
         lambda summary, issue, **kwargs: written.update(issue=issue, day=kwargs["day"]) or True,

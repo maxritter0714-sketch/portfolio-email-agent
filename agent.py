@@ -42,7 +42,10 @@ from history import (
     index_jump_blocker,
     last_trading_day,
     next_portfolio_index,
+    repaired_index,
+    stale_holdings,
     value_change_breakdown,
+    write_index_repairs,
 )
 from market import (
     compute_allocation_drift,
@@ -181,6 +184,10 @@ def record_history(
         log.error("History row not written, data incomplete: %s", "; ".join(blockers))
         return blockers
     day = pricing_day()
+    stale = stale_holdings(positions, day)
+    if stale:
+        log.warning("Latest close older than %s (row repaired by a later run): %s", day,
+                    ", ".join(f"{t} ({last})" for t, last in stale))
     port_index = next_portfolio_index(positions, fx_rates, today=day)
     jump = index_jump_blocker(positions, fx_rates, port_index)
     if jump:
@@ -193,6 +200,9 @@ def record_history(
                       port_index=port_index, sp500_eur=sp500_eur, day=day):
         log.info("History updated for %s — total value EUR %.0f, index %.2f (source=%s)",
                  day, summary["total_value_eur"], port_index, source)
+    repaired = write_index_repairs(repaired_index(positions, fx_rates))
+    if repaired:
+        log.info("History: index of %d recent row(s) recomputed from final closes", repaired)
     return []
 
 
