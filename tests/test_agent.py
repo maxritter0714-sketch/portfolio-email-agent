@@ -1081,6 +1081,45 @@ def test_next_portfolio_index_same_day_returns_last_value(tmp_path, monkeypatch)
     assert result == 104.5
 
 
+def _jump_setup(tmp_path, monkeypatch, bad_close):
+    hist = tmp_path / "history.csv"
+    _write_history(hist, [{"date": "2026-11-20", "source": "scheduled", "port_index": 100}])
+    monkeypatch.setattr(history, "_HISTORY_PATH", hist)
+    idx = pd.to_datetime(["2026-11-20", "2026-11-23"])
+    monkeypatch.setattr(market, "_hist_cache", {
+        "AAA": pd.Series([10.0, 10.5], index=idx),
+        "BAD": pd.Series([20.0, bad_close], index=idx),
+    })
+    positions = [{"ticker": "AAA", "shares": 100.0, "currency": "EUR"},
+                 {"ticker": "BAD", "shares": 50.0, "currency": "EUR"}]
+    new_index = history.next_portfolio_index(positions, {"EUR": 1.0}, today=real_date(2026, 11, 23))
+    return history.index_jump_blocker(positions, {"EUR": 1.0}, new_index)
+
+
+def test_index_jump_blocker_names_the_holding_behind_a_bad_price(tmp_path, monkeypatch):
+    # BAD comes back at 100x its price: the index would jump to ~5000.
+    reason = _jump_setup(tmp_path, monkeypatch, bad_close=2000.0)
+    assert reason is not None
+    assert "since 2026-11-20" in reason
+    assert "BAD 1000 -> 100000 EUR" in reason
+
+
+def test_index_jump_blocker_lets_a_normal_day_through(tmp_path, monkeypatch):
+    assert _jump_setup(tmp_path, monkeypatch, bad_close=21.0) is None
+
+
+def test_record_history_writes_nothing_after_an_implausible_jump(monkeypatch):
+    import agent
+    monkeypatch.setattr(market, "_fx_fallback_used", set())
+    monkeypatch.setattr(agent, "sp500_index_close", lambda: _SP500)
+    monkeypatch.setattr(agent, "next_portfolio_index", lambda *a, **k: 480.0)
+    monkeypatch.setattr(agent, "index_jump_blocker", lambda *a, **k: "portfolio index moved +380%")
+    monkeypatch.setattr(agent, "append_history",
+                        lambda *a, **k: pytest.fail("a row was written"))
+    blockers = agent.record_history([], {"total_value_eur": 1000.0}, {"USD": 0.9}, [], [])
+    assert blockers == ["portfolio index moved +380%"]
+
+
 def test_history_chart_skips_rows_without_index(tmp_path, monkeypatch):
     hist = tmp_path / "history.csv"
     _write_history(hist, [
@@ -1127,6 +1166,7 @@ def test_history_row_carries_the_issue_of_the_pricing_day(monkeypatch):
     written = {}
     monkeypatch.setattr(agent, "sp500_index_close", lambda: friday)
     monkeypatch.setattr(agent, "next_portfolio_index", lambda *a, **k: 100.0)
+    monkeypatch.setattr(agent, "index_jump_blocker", lambda *a, **k: None)
     monkeypatch.setattr(
         agent, "append_history",
         lambda summary, issue, **kwargs: written.update(issue=issue, day=kwargs["day"]) or True,

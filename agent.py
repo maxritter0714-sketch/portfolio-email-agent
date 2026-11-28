@@ -39,6 +39,7 @@ from history import (
     append_history,
     get_history_ytd,
     history_blockers,
+    index_jump_blocker,
     last_trading_day,
     next_portfolio_index,
     value_change_breakdown,
@@ -181,6 +182,10 @@ def record_history(
         return blockers
     day = pricing_day()
     port_index = next_portfolio_index(positions, fx_rates, today=day)
+    jump = index_jump_blocker(positions, fx_rates, port_index)
+    if jump:
+        log.error("History row not written, implausible data: %s", jump)
+        return [jump]
     sp500_eur = None
     if sp500 is not None and not sp500.empty:
         sp500_eur = float(sp500.iloc[-1]) * fx_rates.get("USD", 0.0) or None

@@ -60,7 +60,19 @@ def next_portfolio_index(
     if since.date() >= today:
         return last_index
 
-    start_value = end_value = 0.0
+    moves = _period_moves(positions, fx_rates, since)
+    start_value = sum(start for _, start, _ in moves)
+    end_value = sum(end for _, _, end in moves)
+    if not start_value:
+        return last_index
+    return last_index * end_value / start_value
+
+
+def _period_moves(
+    positions: list[dict], fx_rates: dict[str, float], since: pd.Timestamp,
+) -> list[tuple[str, float, float]]:
+    """(ticker, EUR value at `since`, EUR value at the latest close) per holding priced at both ends."""
+    moves = []
     for p in positions:
         close = market.cached_closes(p["ticker"])
         if close is None or close.empty:
@@ -69,12 +81,33 @@ def next_portfolio_index(
         before = eur[eur.index <= since]
         if before.empty:
             continue
-        start_value += p["shares"] * float(before.iloc[-1])
-        end_value += p["shares"] * float(eur.iloc[-1])
+        moves.append((p["ticker"], p["shares"] * float(before.iloc[-1]),
+                      p["shares"] * float(eur.iloc[-1])))
+    return moves
 
-    if not start_value:
-        return last_index
-    return last_index * end_value / start_value
+
+# A bad Yahoo price once put a ~5x total into a row; the chained index kept the jump for good.
+MAX_INDEX_MOVE = 0.25
+
+
+def index_jump_blocker(
+    positions: list[dict], fx_rates: dict[str, float], new_index: float,
+) -> str | None:
+    """Reason not to write a row whose index moved more than MAX_INDEX_MOVE since the last one.
+
+    Names the holdings whose EUR value changed most, so the bad price can be found.
+    """
+    last = _last_indexed_row(_read_history())
+    if last is None:
+        return None
+    last_index = float(last["port_index"])
+    if not last_index or abs(new_index / last_index - 1) <= MAX_INDEX_MOVE:
+        return None
+    moves = _period_moves(positions, fx_rates, pd.Timestamp(last["date"]))
+    largest = sorted(moves, key=lambda m: abs(m[2] - m[1]), reverse=True)[:3]
+    detail = ", ".join(f"{t} {start:.0f} -> {end:.0f} EUR" for t, start, end in largest)
+    return (f"portfolio index moved {new_index / last_index - 1:+.0%} since {last['date']}"
+            f" (largest changes: {detail})")
 
 
 def append_history(
