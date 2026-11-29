@@ -33,6 +33,23 @@ def is_send_saturday(today: date | None = None) -> bool:
     return (today - _SEND_EPOCH).days % 14 == 0
 
 
+_LAST_SENT_PATH = DATA_DIR / "last_sent.txt"
+
+
+def already_sent(today: date | None = None, path: Path | None = None) -> bool:
+    """True when an issue already went out today (several Saturday runs are scheduled)."""
+    path = path or _LAST_SENT_PATH
+    today = today or date.today()
+    if not path.exists():
+        return False
+    return path.read_text(encoding="utf-8").strip() == today.isoformat()
+
+
+def mark_sent(today: date | None = None, path: Path | None = None) -> None:
+    """Record that today's issue went out, so later runs the same day don't send it again."""
+    (path or _LAST_SENT_PATH).write_text((today or date.today()).isoformat() + "\n", encoding="utf-8")
+
+
 def issue_number(today: date | None = None) -> int:
     """Fortnightly issue count, with 11 Jan 2025 as № 1."""
     today = today or date.today()

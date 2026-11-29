@@ -165,7 +165,7 @@ Two workflows then run on their own:
 | Workflow | When | What |
 |---|---|---|
 | `snapshot.yml` | Mon–Fri 22:30 UTC | One `history.csv` row per trading day (prices only: no Claude, no email) |
-| `report.yml` | Saturdays 06:00 UTC | Fills Friday's row if the snapshot missed it; sends the full email on every other Saturday |
+| `report.yml` | Saturdays 00:17, 02:17, 04:17 UTC | Fills Friday's row if the snapshot missed it; sends the full email on every other Saturday. GitHub starts scheduled runs hours late, so the first run that starts sends and the others skip (`last_sent.txt`) |
 
 Both push `history.csv`, `conviction.json` and `recommendations.csv` back to the private repo and share a concurrency group, so they never push at the same time. For a test email: **Actions → Portfolio Report → Run workflow → Force full report**.
 

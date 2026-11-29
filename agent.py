@@ -69,6 +69,7 @@ from news import (
 )
 from paths import OUTPUT_DIR
 from portfolio_io import (
+    already_sent,
     holdings_as_of,
     is_send_saturday,
     issue_number,
@@ -76,6 +77,7 @@ from portfolio_io import (
     load_portfolio,
     load_targets,
     load_unmapped_isins,
+    mark_sent,
 )
 
 # ── Environment ───────────────────────────────────────────────────────────────
@@ -435,6 +437,7 @@ def run_report(force: bool, preview: bool) -> None:
 
     log.info("Sending email…")
     send_email(html, charts)
+    mark_sent()
 
     log.info("=== Portfolio Agent completed successfully ===")
     print("Done! Report sent successfully.")
@@ -453,6 +456,13 @@ def main() -> None:
             "Today is not a fortnight send Saturday. "
             "Use --force to run anyway."
         )
+        log.info(msg)
+        print(msg)
+        return
+
+    # Several runs are scheduled each Saturday; the first one sends, --force always does.
+    if not args.force and not args.preview and already_sent():
+        msg = "Today's issue was already sent. Use --force to send it again."
         log.info(msg)
         print(msg)
         return

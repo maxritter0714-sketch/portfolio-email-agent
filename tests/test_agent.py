@@ -88,6 +88,36 @@ def test_is_send_saturday_before_epoch():
     assert not is_send_saturday(real_date(2025, 1, 4))  # Saturday before № 1
 
 
+# ── One send per Saturday ─────────────────────────────────────────────────────
+
+def test_already_sent_only_on_the_marked_day(tmp_path):
+    path = tmp_path / "last_sent.txt"
+    assert not portfolio_io.already_sent(real_date(2026, 12, 12), path)
+    portfolio_io.mark_sent(real_date(2026, 12, 12), path)
+    assert portfolio_io.already_sent(real_date(2026, 12, 12), path)
+    assert not portfolio_io.already_sent(real_date(2026, 12, 26), path)
+
+
+def _run_main(monkeypatch, argv):
+    import agent
+    calls = []
+    monkeypatch.setattr("sys.argv", ["agent.py", *argv])
+    monkeypatch.setattr(agent, "is_send_saturday", lambda: True)
+    monkeypatch.setattr(agent, "already_sent", lambda: True)
+    monkeypatch.setattr(agent, "run_report", lambda **kw: calls.append(kw))
+    agent.main()
+    return calls
+
+
+def test_a_later_saturday_run_skips_once_the_issue_went_out(monkeypatch):
+    assert _run_main(monkeypatch, []) == []
+
+
+def test_force_and_preview_ignore_the_sent_marker(monkeypatch):
+    assert _run_main(monkeypatch, ["--force"]) == [{"force": True, "preview": False}]
+    assert _run_main(monkeypatch, ["--preview"]) == [{"force": False, "preview": True}]
+
+
 # ── get_ticker_classification ─────────────────────────────────────────────────
 
 def test_classification_etf_sector():
