@@ -256,6 +256,20 @@ def _constant_eur_rate(currency: str, fx_rates: dict[str, float]) -> float:
     return _FX_FALLBACKS.get(currency, _FX_FALLBACKS["USD"])
 
 
+def eur_rate_on(currency: str, day: date, fx_rates: dict[str, float]) -> float:
+    """EUR per unit of `currency` at the FX close of `day` (or the last one before it).
+
+    The same daily rate `_to_eur_close` uses for holdings, so a price converted
+    with it lines up with the portfolio's EUR values for that day.
+    """
+    fx = _fx_series(currency)
+    if fx is not None:
+        upto = fx[fx.index <= pd.Timestamp(day)].dropna()
+        if not upto.empty:
+            return float(upto.iloc[-1])
+    return _constant_eur_rate(currency, fx_rates)
+
+
 def _to_eur_close(close: pd.Series, currency: str, fx_rates: dict[str, float],
                   fx_period: str = "1y") -> pd.Series:
     """Convert a native-currency close series to EUR using daily FX when available.

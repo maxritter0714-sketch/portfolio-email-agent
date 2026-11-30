@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import math
 from datetime import date
 from datetime import datetime as dt
 from typing import Any
@@ -103,18 +104,44 @@ def repaired_index(positions: list[dict], fx_rates: dict[str, float]) -> dict[st
     return repaired
 
 
-def write_index_repairs(repaired: dict[str, float]) -> int:
-    """Store recomputed port_index values on their scheduled rows; returns how many changed."""
+def repaired_sp500_eur(fx_rates: dict[str, float]) -> dict[str, float]:
+    """sp500_eur for each row after the repair anchor: its S&P 500 close at that day's FX close.
+
+    A row is written with the FX rate at run time, hours after the close; the
+    portfolio side uses the day's FX close, so both lines are put on the same rate.
+    """
+    indexed = _indexed_rows(_read_history())
+    if len(indexed) < 2:
+        return {}
+    anchor = _repair_anchor(indexed)
+    repaired = {}
+    for row in indexed[indexed.index(anchor) + 1:]:
+        if not _is_float(row.get("sp500_close")) or not math.isfinite(float(row["sp500_close"])):
+            continue
+        rate = market.eur_rate_on("USD", pd.Timestamp(row["date"]).date(), fx_rates)
+        repaired[row["date"]] = round(float(row["sp500_close"]) * rate, 4)
+    return repaired
+
+
+def write_index_repairs(
+    repaired: dict[str, float], sp500_eur: dict[str, float] | None = None,
+) -> int:
+    """Store recomputed port_index (and sp500_eur) values on their scheduled rows; returns how many rows changed."""
     rows = _read_history()
     changed = 0
     for row in rows:
-        new = repaired.get(row.get("date", ""))
-        if (new is None or row.get("source", "scheduled") != "scheduled"
-                or not _is_float(row.get("port_index"))):
+        if row.get("source", "scheduled") != "scheduled" or not _is_float(row.get("port_index")):
             continue
-        if abs(float(row["port_index"]) - new) >= 0.005:
-            row["port_index"] = new
-            changed += 1
+        row_changed = False
+        for col, values in (("port_index", repaired), ("sp500_eur", sp500_eur or {})):
+            new = values.get(row.get("date", ""))
+            if new is None:
+                continue
+            old = row.get(col)
+            if not _is_float(old) or abs(float(old) - new) >= 0.005:
+                row[col] = new
+                row_changed = True
+        changed += row_changed
     if changed:
         with open(_HISTORY_PATH, "w", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(_HISTORY_COLS), extrasaction="ignore")

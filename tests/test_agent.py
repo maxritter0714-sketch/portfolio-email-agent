@@ -1197,6 +1197,29 @@ def test_next_portfolio_index_chains_from_the_repair_anchor(tmp_path, monkeypatc
     assert result == pytest.approx(105.0)
 
 
+def test_eur_rate_on_uses_that_days_fx_close(monkeypatch):
+    fx = pd.Series([0.90, 0.80], index=pd.to_datetime(["2026-11-17", "2026-11-19"]))
+    monkeypatch.setattr(market, "_fx_hist_cache", {"USD": fx})
+    assert market.eur_rate_on("USD", real_date(2026, 11, 18), {"USD": 0.5}) == 0.90
+    assert market.eur_rate_on("USD", real_date(2026, 11, 19), {"USD": 0.5}) == 0.80
+    assert market.eur_rate_on("USD", real_date(2026, 11, 1), {"USD": 0.5}) == 0.5
+
+
+def test_repaired_sp500_eur_puts_rows_on_the_days_fx_close(tmp_path, monkeypatch):
+    # Rows were written with the FX rate at run time (0.5); the day's close says otherwise.
+    hist = tmp_path / "history.csv"
+    _write_history(hist, [
+        {"date": d, "source": "scheduled", "port_index": 100, "sp500_close": 6000, "sp500_eur": 3000}
+        for d in ["2026-11-16", "2026-11-17", "2026-11-18"]
+    ])
+    monkeypatch.setattr(history, "_HISTORY_PATH", hist)
+    monkeypatch.setattr(market, "_fx_hist_cache", {"USD": pd.Series([0.85, 0.86, 0.87], index=_REPAIR_IDX)})
+    repaired = history.repaired_sp500_eur({"USD": 0.5})
+    assert repaired == {"2026-11-17": pytest.approx(5160.0), "2026-11-18": pytest.approx(5220.0)}
+    assert history.write_index_repairs({}, repaired) == 2
+    assert [float(r["sp500_eur"]) for r in history._read_history()] == pytest.approx([3000.0, 5160.0, 5220.0])
+
+
 def test_repair_anchor_keeps_older_rows_fixed():
     rows = [{"date": f"2026-10-{d:02d}"} for d in range(1, 15)]
     assert history._repair_anchor(rows) == rows[-(history.REPAIR_ROWS + 1)]
@@ -1260,6 +1283,9 @@ def test_history_row_carries_the_issue_of_the_pricing_day(monkeypatch):
     monkeypatch.setattr(agent, "next_portfolio_index", lambda *a, **k: 100.0)
     monkeypatch.setattr(agent, "index_jump_blocker", lambda *a, **k: None)
     monkeypatch.setattr(agent, "repaired_index", lambda *a, **k: {})
+    monkeypatch.setattr(agent, "repaired_sp500_eur", lambda *a, **k: {})
+    monkeypatch.setattr(agent, "write_index_repairs", lambda *a, **k: 0)
+    monkeypatch.setattr(agent, "eur_rate_on", lambda currency, day, fx_rates: fx_rates[currency])
     monkeypatch.setattr(
         agent, "append_history",
         lambda summary, issue, **kwargs: written.update(issue=issue, day=kwargs["day"]) or True,

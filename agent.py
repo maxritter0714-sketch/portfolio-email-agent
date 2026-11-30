@@ -43,12 +43,14 @@ from history import (
     last_trading_day,
     next_portfolio_index,
     repaired_index,
+    repaired_sp500_eur,
     stale_holdings,
     value_change_breakdown,
     write_index_repairs,
 )
 from market import (
     compute_allocation_drift,
+    eur_rate_on,
     fetch_benchmarks,
     fetch_portfolio_data,
     fetch_upcoming_events,
@@ -197,14 +199,14 @@ def record_history(
         return [jump]
     sp500_eur = None
     if sp500 is not None and not sp500.empty:
-        sp500_eur = float(sp500.iloc[-1]) * fx_rates.get("USD", 0.0) or None
+        sp500_eur = float(sp500.iloc[-1]) * eur_rate_on("USD", day, fx_rates) or None
     if append_history(summary, issue_number(day), source=source,
                       port_index=port_index, sp500_eur=sp500_eur, day=day):
         log.info("History updated for %s — total value EUR %.0f, index %.2f (source=%s)",
                  day, summary["total_value_eur"], port_index, source)
-    repaired = write_index_repairs(repaired_index(positions, fx_rates))
+    repaired = write_index_repairs(repaired_index(positions, fx_rates), repaired_sp500_eur(fx_rates))
     if repaired:
-        log.info("History: index of %d recent row(s) recomputed from final closes", repaired)
+        log.info("History: %d recent row(s) recomputed from final closes and FX", repaired)
     return []
 
 

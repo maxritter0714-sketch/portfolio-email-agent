@@ -258,7 +258,7 @@ Claude (claude-sonnet-5 by default)
 HTML email ──→ Gmail SMTP ──→ your inbox
 ```
 
-- **Deposit-free history.** Each `history.csv` row chains the EUR price return of your current holdings. Money paid in or taken out never shows up as performance. Every run recomputes the last 10 rows from final closes, so a close that wasn't in yet heals the next day. The chart appears once four indexed rows exist.
+- **Deposit-free history.** Each `history.csv` row chains the EUR price return of your current holdings. Money paid in or taken out never shows up as performance. Every run recomputes the last 10 rows from final closes, so a close that wasn't in yet heals the next day. The S&P 500 line uses the same day's EUR/USD close as the portfolio, and its recent rows are recomputed too. The chart appears once four indexed rows exist.
 - **Recommendation memory.** Every call is appended to `recommendations.csv`. Each report reads the open calls from it, dated from the issue that first made them, so Claude can follow up and repeating a call doesn't restart its clock. The email's track record and the dashboard score calls the same way: against the MSCI World since the day they were made.
 - **No row from incomplete data.** Holdings are valued at their close on the S&P 500's last session. If a holding has no price, a currency has no live FX rate or that session can't be read, no `history.csv` row is written and the snapshot run fails, so a gap stays visible instead of a wrong total. The same happens when the index would move more than 25 % in one step; the log names the holdings behind it. The Saturday report still goes out.
 - **No half-written email.** The run stops before sending if Claude's answer is cut off, a section is empty, or no suggestion can be read.
