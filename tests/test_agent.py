@@ -909,6 +909,37 @@ def test_naive_dates_keeps_each_exchanges_local_trading_day():
         assert market._naive_dates(series).index[0] == pd.Timestamp("2026-11-30")
 
 
+class _FakeTicker:
+    ticker = "SXR8.DE"
+    fast_info = {"last_price": 728.72}
+
+
+def _xetra_bars(last_close):
+    idx = pd.DatetimeIndex(["2026-11-27", "2026-11-30"]).tz_localize("Europe/Berlin")
+    return pd.DataFrame({"Close": [719.18, last_close], "Volume": [26974, 25473]}, index=idx)
+
+
+def test_unfinalized_close_gets_the_last_price_after_the_session():
+    # 1 Dec 00:48 Berlin: Monday's Xetra bar traded but Yahoo has no close yet.
+    now = pd.Timestamp("2026-12-01 00:48", tz="Europe/Berlin")
+    out = market._fill_unfinalized_close(_FakeTicker(), _xetra_bars(float("nan")), now=now)
+    assert list(out["Close"]) == [719.18, 728.72]
+
+
+def test_unfinalized_close_stays_empty_while_the_session_runs():
+    now = pd.Timestamp("2026-11-30 11:00", tz="Europe/Berlin")
+    out = market._fill_unfinalized_close(_FakeTicker(), _xetra_bars(float("nan")), now=now)
+    assert out["Close"].isna().iloc[-1]
+
+
+def test_unfinalized_close_leaves_a_final_close_and_an_untraded_bar_alone():
+    now = pd.Timestamp("2026-12-01 00:48", tz="Europe/Berlin")
+    final = market._fill_unfinalized_close(_FakeTicker(), _xetra_bars(721.0), now=now)
+    assert final["Close"].iloc[-1] == 721.0
+    untraded = _xetra_bars(float("nan")).assign(Volume=[26974, 0])
+    assert market._fill_unfinalized_close(_FakeTicker(), untraded, now=now)["Close"].isna().iloc[-1]
+
+
 SP500_ETF = market.BENCHMARK_ETFS["sp500"][0]
 WORLD_ETF = market.BENCHMARK_ETFS["world"][0]
 

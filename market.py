@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from datetime import datetime as dt
@@ -349,6 +350,42 @@ def _bars_up_to(hist: pd.DataFrame, as_of: date | None) -> pd.DataFrame:
     return hist[days <= pd.Timestamp(as_of)]
 
 
+# A bar dated today counts as finished only from this local hour on (all held
+# exchanges close by 17:35 local); earlier, its last price is still intraday.
+_SESSION_OVER_HOUR = 18
+
+
+def _fill_unfinalized_close(
+    ticker: Any, hist: pd.DataFrame, now: pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Give a finished session's bar its last traded price when Yahoo has no close yet.
+
+    Yahoo leaves the close of European bars empty for hours after the session
+    (a traded bar: volume, but no close). Dropping it would value the holding
+    at the day before; after the close the last traded price is the close.
+    """
+    if hist.empty or "Close" not in hist.columns:
+        return hist
+    last = hist.iloc[-1]
+    if pd.notna(last["Close"]) or not (last.get("Volume", 0) or 0) > 0:
+        return hist
+    bar = pd.Timestamp(hist.index[-1])
+    now = now if now is not None else pd.Timestamp.now(tz=bar.tz)
+    if bar.date() >= now.date() and now.hour < _SESSION_OVER_HOUR:
+        return hist
+    try:
+        price = float(ticker.fast_info["last_price"])
+    except Exception:
+        return hist
+    if not math.isfinite(price) or price <= 0:
+        return hist
+    log.info("%s: no close yet for %s, using the last traded price %.4f",
+             getattr(ticker, "ticker", "?"), bar.date(), price)
+    out = hist.copy()
+    out.iloc[-1, out.columns.get_loc("Close")] = price
+    return out
+
+
 @dataclass(frozen=True)
 class PriceData:
     """One symbol's latest price, window returns and fund data."""
@@ -373,7 +410,7 @@ def get_price_changes(
 ) -> PriceData:
     """Price, window returns and fund data for one symbol; `as_of` ignores later bars."""
     ticker = yf.Ticker(symbol)
-    hist = _bars_up_to(ticker.history(period="1y"), as_of)
+    hist = _fill_unfinalized_close(ticker, _bars_up_to(ticker.history(period="1y"), as_of))
     if hist.empty:
         raise ValueError(f"No price history returned for {symbol}")
 
@@ -547,7 +584,8 @@ def year_of_closes(symbol: str) -> pd.Series:
     cached = _hist_cache.get(symbol)
     if cached is not None:
         return cached
-    close = yf.Ticker(symbol).history(period="1y")["Close"]
+    ticker = yf.Ticker(symbol)
+    close = _fill_unfinalized_close(ticker, ticker.history(period="1y"))["Close"]
     _hist_cache[symbol] = close
     return close
 
