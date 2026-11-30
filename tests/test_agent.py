@@ -899,6 +899,16 @@ def test_to_eur_close_gbx_converts_pence_then_gbp_fx(monkeypatch):
     assert list(out) == pytest.approx([12.0, 13.2])
 
 
+def test_naive_dates_keeps_each_exchanges_local_trading_day():
+    # Yahoo stamps daily bars at local midnight; converting to UTC first moved
+    # every Xetra/Hong Kong close to the previous day.
+    xetra = pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-30"]).tz_localize("Europe/Berlin"))
+    hong_kong = pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-30"]).tz_localize("Asia/Hong_Kong"))
+    new_york = pd.Series([1.0], index=pd.DatetimeIndex(["2026-11-30"]).tz_localize("America/New_York"))
+    for series in (xetra, hong_kong, new_york):
+        assert market._naive_dates(series).index[0] == pd.Timestamp("2026-11-30")
+
+
 SP500_ETF = market.BENCHMARK_ETFS["sp500"][0]
 WORLD_ETF = market.BENCHMARK_ETFS["world"][0]
 

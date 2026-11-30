@@ -209,11 +209,15 @@ def clear_price_caches() -> None:
 
 
 def _naive_dates(series: pd.Series) -> pd.Series:
-    """Strip timezone and time-of-day so price and FX calendars can join."""
+    """Strip timezone and time-of-day so price and FX calendars can join.
+
+    Keeps the exchange's local date: Yahoo stamps daily bars at local midnight,
+    so converting to UTC first would date every European and Asian close a day early.
+    """
     out = series.copy()
     idx = out.index
     if getattr(idx, "tz", None) is not None:
-        idx = idx.tz_convert("UTC").tz_localize(None)
+        idx = idx.tz_localize(None)
     out.index = pd.DatetimeIndex(idx).normalize()
     return out
 
