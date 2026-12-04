@@ -122,7 +122,7 @@ RECIPIENT_EMAIL=you@gmail.com
 
 ### 4 — Set up your portfolio
 
-> **Trade Republic or Finanzfluss user?** Skip this and use the [import script](#7--update-your-holdings). It writes `data/portfolio.csv` for you.
+> **Trade Republic or Finanzfluss user?** Skip this and use the [import](#7--update-your-holdings). It writes `data/portfolio.csv` for you.
 
 All personal files live in `data/` (gitignored except the `*.example` templates); logs and previews go to `output/`.
 
@@ -152,13 +152,13 @@ python agent.py --force             # send a real email now
 
 Runs in the cloud; your data stays in a separate private repo.
 
-1. Create a **private** repo (e.g. `portfolio-agent-data`) and upload your holdings: `portfolio.csv` (written by the Trade Republic import or by hand) **or** `finanzfluss_export.csv` (converted on every run). If both are there, the one uploaded last is used. Add `isin_map.json`, `targets.json` and `cashflows.csv` if you use them. `history.csv` and `recommendations.csv` are created by the first run
+1. Create a **private** repo (e.g. `portfolio-agent-data`) and upload your holdings as `portfolio.csv`, written by hand or by [`update_holdings.py`](#7--update-your-holdings), which also uploads it. A raw `finanzfluss_export.csv` works too and is converted on every run; if both are there, the one uploaded last is used. Add `targets.json`, `cashflows.csv` and, for the raw export, `isin_map.json` if you use them. `history.csv` and `recommendations.csv` are created by the first run
 2. Create a fine-grained Personal Access Token for that repo with **Contents: Read and write**
 3. In this repo, under **Settings → Secrets and variables → Actions**, add:
    - `DATA_REPO_TOKEN`: the token from step 2
    - `ANTHROPIC_API_KEY`, `NEWS_API_KEY`, `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `RECIPIENT_EMAIL`
-   - optional: `OPENFIGI_API_KEY`
-4. Set the Actions **variable** `PORTFOLIO_DATA_REPO=owner/name` to point at your data repo (e.g. `owner/portfolio-agent-data`)
+   - optional: `OPENFIGI_API_KEY`, only used to convert a raw `finanzfluss_export.csv`
+4. Set the Actions **variable** `PORTFOLIO_DATA_REPO=owner/name` to point at your data repo (e.g. `owner/portfolio-agent-data`). The optional variable `CLAUDE_MODEL` overrides the default model
 
 Two workflows then run on their own:
 
@@ -174,11 +174,23 @@ The snapshot pushes `history.csv` back to the private repo, the report also `rec
 ```cron
 # full report; the script itself checks for a send Saturday
 0 8 * * 6     cd /path/to/portfolio-email-agent && /usr/bin/python3 agent.py >> output/agent.log 2>&1
-# daily data point after the New York close
+# daily data point after the New York close (22:30 German time; adjust to your time zone)
 30 22 * * 1-5 cd /path/to/portfolio-email-agent && /usr/bin/python3 agent.py --data-only >> output/agent.log 2>&1
 ```
 
 ### 7 — Update your holdings
+
+One command handles both sources: save the new export to your Downloads folder and run
+
+```bash
+python update_holdings.py
+```
+
+It recognises the newest Trade Republic or Finanzfluss export by its columns, converts it to `portfolio.csv`, `unmapped_isins.json` and `cashflows.csv`, lists which positions changed and asks before it uploads these three files to your private data repo (set `PORTFOLIO_DATA_REPO=owner/name` in `.env`; git needs push access). A Trade Republic export that is older or shorter than the last one is refused. Raw exports are only copied to `data/`.
+
+Finanzfluss keeps positions and account transactions in two exports. Save both; without a current transactions export, `cashflows.csv` stays as it is.
+
+The single steps, if you prefer to run them by hand:
 
 #### Trade Republic
 
@@ -235,7 +247,7 @@ The email then shows each group's drift. Groups more than `tolerance_pct` points
 
 ### 9 — Paid in vs market gain (optional)
 
-The Trade Republic import already writes `data/cashflows.csv`. With Finanzfluss, export your account transactions as `data/finanzfluss_transactions.csv`, then:
+`update_holdings.py` and the Trade Republic import already write `data/cashflows.csv`. To do it by hand with Finanzfluss, export your account transactions as `data/finanzfluss_transactions.csv`, then:
 
 ```bash
 python import_cashflows.py --input data/finanzfluss_transactions.csv
@@ -267,6 +279,8 @@ The file contains your holdings and euro amounts. Keep it local, or host it only
 ## How it works
 
 ```
+broker export ──→ update_holdings.py ──→ portfolio.csv, cashflows.csv
+
 data/portfolio.csv ─┐
 data/cashflows.csv ─┤
                     ▼
@@ -296,8 +310,8 @@ HTML email ──→ Gmail SMTP ──→ your inbox
 | Where | What |
 |---|---|
 | This (public) repo | Code, `*.example` templates and the synthetic demo in `docs/demo/` |
-| Private data repo | Holdings export, `history.csv`, `recommendations.csv`, `cashflows.csv`, `isin_map.json`, `targets.json` |
-| Your machine only | `.env`, the raw transactions export, `output/` (log, preview, dashboard) |
+| Private data repo | `portfolio.csv` (or `finanzfluss_export.csv`), `unmapped_isins.json`, `cashflows.csv`, `history.csv`, `recommendations.csv`, `last_sent.txt`, `isin_map.json`, `targets.json` |
+| Your machine only | `.env`, the raw transactions exports with your private spending, `output/` (log, preview, dashboard) |
 
 ---
 
@@ -329,10 +343,11 @@ python tools/readme_screenshots.py                 # needs: pip install playwrig
 | `claude_report.py` | Claude analysis, headline, recommendation memory |
 | `email_html.py`, `theme.py` | HTML email and shared colours |
 | `dashboard.py`, `analytics.py`, `templates/dashboard.html` | Interactive dashboard |
+| `update_holdings.py` | One command: finds the newest broker export, converts it, uploads the result |
 | `import_traderepublic.py` | Trade Republic import |
 | `import_portfolio.py`, `import_cashflows.py` | Finanzfluss imports |
 | `holdings.py` | Shared by the imports: ticker resolution, writes `portfolio.csv` |
-| `tools/` | Demo data and screenshot scripts |
+| `tools/` | `newest_holdings.py` (the workflows' choice of holdings file), demo data and screenshot scripts |
 | `tests/` | `python -m pytest`; lint with `ruff check .` (both run in CI) |
 
 ## Troubleshooting
@@ -346,6 +361,9 @@ python tools/readme_screenshots.py                 # needs: pip install playwrig
 | Claude API error | Check `ANTHROPIC_API_KEY` and your credit balance |
 | Snapshot workflow fails with `History row not written` | The log names the holding or currency without data. That day stays a gap; later days are written as usual once Yahoo delivers again |
 | `Error: OpenFIGI gave no usable answer` | Run the import (or the workflow) again later; `portfolio.csv` was left untouched |
+| Import stops at an unknown booking type | Trade Republic added one the script can't interpret. Find out what it does, then add it to the sets at the top of `import_traderepublic.py` |
+| `update_holdings.py` refuses an export | The message says whether it is older than the last one or doesn't cover the full history. Export the full history again |
+| No email on a send weekend | Check the runs under **Actions**. If all of them started after Sunday, run the report with *Force full report* |
 | History chart missing | It needs four indexed rows in `history.csv`, i.e. four trading days of snapshots |
 
 All runs are logged to `output/agent.log`.
