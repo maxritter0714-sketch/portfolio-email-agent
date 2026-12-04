@@ -1,4 +1,4 @@
-"""Reads the personal files in data/ and decides which Saturdays are send days."""
+"""Reads the personal files in data/ and decides when an issue is due."""
 from __future__ import annotations
 
 import csv
@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -33,20 +33,32 @@ def is_send_saturday(today: date | None = None) -> bool:
     return (today - _SEND_EPOCH).days % 14 == 0
 
 
+def due_saturday(today: date | None = None) -> date | None:
+    """The send Saturday whose issue may go out today, or None.
+
+    The Sunday after still counts: GitHub has started runs up to 23 hours late.
+    """
+    today = today or date.today()
+    for day in (today, today - timedelta(days=1)):
+        if is_send_saturday(day):
+            return day
+    return None
+
+
 _LAST_SENT_PATH = DATA_DIR / "last_sent.txt"
 
 
 def already_sent(today: date | None = None, path: Path | None = None) -> bool:
-    """True when an issue already went out today (several Saturday runs are scheduled)."""
+    """True when the issue due today already went out (several runs are scheduled for it)."""
     path = path or _LAST_SENT_PATH
-    today = today or date.today()
-    if not path.exists():
+    due = due_saturday(today)
+    if due is None or not path.exists():
         return False
-    return path.read_text(encoding="utf-8").strip() == today.isoformat()
+    return path.read_text(encoding="utf-8").strip() >= due.isoformat()
 
 
 def mark_sent(today: date | None = None, path: Path | None = None) -> None:
-    """Record that today's issue went out, so later runs the same day don't send it again."""
+    """Record the send date, so later runs for the same issue don't send it again."""
     (path or _LAST_SENT_PATH).write_text((today or date.today()).isoformat() + "\n", encoding="utf-8")
 
 

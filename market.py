@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from datetime import datetime as dt
 from typing import Any
 
@@ -410,7 +410,9 @@ def get_price_changes(
 ) -> PriceData:
     """Price, window returns and fund data for one symbol; `as_of` ignores later bars."""
     ticker = yf.Ticker(symbol)
-    hist = _fill_unfinalized_close(ticker, _bars_up_to(ticker.history(period="1y"), as_of))
+    # Fill before cutting: the last traded price belongs to the newest bar, not to
+    # an older one that only becomes the last bar once later ones are dropped.
+    hist = _bars_up_to(_fill_unfinalized_close(ticker, ticker.history(period="1y")), as_of)
     if hist.empty:
         raise ValueError(f"No price history returned for {symbol}")
 
@@ -590,13 +592,34 @@ def year_of_closes(symbol: str) -> pd.Series:
     return close
 
 
+# New York closes at 16:00; the margin covers the closing auction and Yahoo's delay.
+_NEW_YORK_FINAL = time(16, 30)
+
+
+def _finished_sessions(close: pd.Series, now: pd.Timestamp | None = None) -> pd.Series:
+    """Drop today's New York bar while its session is still open.
+
+    Yahoo lists the running session with its latest price. Taken as a close, it
+    would put intraday prices into the history for good.
+    """
+    if close.empty:
+        return close
+    now = now if now is not None else pd.Timestamp.now(tz="America/New_York")
+    if pd.Timestamp(close.index[-1]).date() >= now.date() and now.time() < _NEW_YORK_FINAL:
+        return close.iloc[:-1]
+    return close
+
+
 def sp500_index_close() -> pd.Series | None:
-    """Recent closes of the S&P 500 price index (cached), or None if Yahoo has none."""
+    """Recent closes of the S&P 500 price index (cached), or None if Yahoo has none.
+
+    Only finished sessions: the last one dates and prices the whole run.
+    """
     cached = _hist_cache.get(SP500_INDEX)
     if cached is not None:
         return cached
     try:
-        close = yf.Ticker(SP500_INDEX).history(period="5d")["Close"].dropna()
+        close = _finished_sessions(yf.Ticker(SP500_INDEX).history(period="5d")["Close"].dropna())
     except Exception as exc:
         log.warning("Could not fetch %s (%s)", SP500_INDEX, exc)
         return None
@@ -606,12 +629,12 @@ def sp500_index_close() -> pd.Series | None:
     return close
 
 
-def fetch_benchmarks(fx_rates: dict[str, float]) -> list[dict]:
-    """Benchmark returns in EUR, so they compare like-for-like with the portfolio."""
+def fetch_benchmarks(fx_rates: dict[str, float], as_of: date | None = None) -> list[dict]:
+    """Benchmark returns in EUR up to `as_of`, so they compare like-for-like with the portfolio."""
     results = []
     for symbol, label in BENCHMARKS:
         try:
-            quote = get_price_changes(symbol, fx_rates=fx_rates, convert_to_eur=True)
+            quote = get_price_changes(symbol, fx_rates=fx_rates, convert_to_eur=True, as_of=as_of)
             results.append(
                 dict(symbol=symbol, name=label, weekly_pct=quote.weekly_pct,
                      fortnight_pct=quote.fortnight_pct, monthly_pct=quote.monthly_pct,

@@ -99,11 +99,32 @@ def test_already_sent_only_on_the_marked_day(tmp_path):
     assert not portfolio_io.already_sent(real_date(2026, 12, 26), path)
 
 
+def test_a_run_delayed_into_sunday_still_has_an_issue_to_send():
+    saturday = real_date(2026, 12, 12)
+    assert portfolio_io.due_saturday(saturday) == saturday
+    assert portfolio_io.due_saturday(real_date(2026, 12, 13)) == saturday
+    for day in (11, 14, 19, 20):  # Friday, Monday, the off weekend
+        assert portfolio_io.due_saturday(real_date(2026, 12, day)) is None
+    assert issue_number(real_date(2026, 12, 13)) == issue_number(saturday)
+
+
+@pytest.mark.parametrize("sent, sunday_skips", [
+    (real_date(2026, 12, 12), True),    # went out on Saturday
+    (real_date(2026, 12, 13), True),    # an earlier Sunday run sent it
+    (real_date(2026, 12, 9), False),    # a forced test email during the week
+    (real_date(2026, 11, 28), False),   # the previous issue
+])
+def test_the_sunday_run_sends_only_what_saturday_missed(tmp_path, sent, sunday_skips):
+    path = tmp_path / "last_sent.txt"
+    portfolio_io.mark_sent(sent, path)
+    assert portfolio_io.already_sent(real_date(2026, 12, 13), path) is sunday_skips
+
+
 def _run_main(monkeypatch, argv):
     import agent
     calls = []
     monkeypatch.setattr("sys.argv", ["agent.py", *argv])
-    monkeypatch.setattr(agent, "is_send_saturday", lambda: True)
+    monkeypatch.setattr(agent, "due_saturday", lambda: real_date(2026, 12, 12))
     monkeypatch.setattr(agent, "already_sent", lambda: True)
     monkeypatch.setattr(agent, "run_report", lambda **kw: calls.append(kw))
     agent.main()
@@ -1032,7 +1053,7 @@ def test_metrics_eur_benchmark_note_in_footer():
 def test_fetch_benchmarks_requests_eur_returns(monkeypatch):
     calls = []
 
-    def fake_price_changes(symbol, fx_rates=None, convert_to_eur=False):
+    def fake_price_changes(symbol, fx_rates=None, convert_to_eur=False, as_of=None):
         calls.append((symbol, fx_rates, convert_to_eur))
         return market.PriceData(price=0.0, weekly_pct=1.0, fortnight_pct=2.0,
                                 monthly_pct=3.0, ytd_pct=4.0, currency="USD")
@@ -1295,6 +1316,39 @@ def test_last_trading_day_uses_last_close_not_run_date():
     friday = pd.to_datetime(["2026-11-12", "2026-11-13"]).tz_localize("America/New_York")
     close = pd.Series([7400.0, 7410.0], index=friday)
     assert history.last_trading_day(close, fallback=real_date(2026, 11, 14)) == real_date(2026, 11, 13)
+
+
+@pytest.mark.parametrize("now, last_day", [
+    ("2026-12-02 12:40", 1),   # session open: the day before is the last close
+    ("2026-12-02 16:10", 1),   # closing prices may not be in yet
+    ("2026-12-02 16:39", 2),
+    ("2026-12-03 06:00", 2),   # before the next open
+])
+def test_an_open_new_york_session_is_not_a_close(monkeypatch, now, last_day):
+    idx = pd.to_datetime(["2026-12-01", "2026-12-02"]).tz_localize("America/New_York")
+    finished = market._finished_sessions(
+        pd.Series([7404.2, 7416.97], index=idx), pd.Timestamp(now, tz="America/New_York"))
+    assert history.last_trading_day(finished, fallback=real_date(2026, 12, 3)) == real_date(2026, 12, last_day)
+
+
+def test_todays_price_never_fills_an_older_bar(monkeypatch):
+    # The 1 Dec close is missing while the 2 Dec session trades at 99.
+    idx = pd.to_datetime(["2026-11-30", "2026-12-01", "2026-12-02"]).tz_localize("Europe/Berlin")
+
+    class FakeTicker:
+        fast_info = {"last_price": 99.0}
+        history_metadata = {"currency": "EUR"}
+        info: dict = {}
+
+        def __init__(self, symbol):
+            pass
+
+        def history(self, period):
+            return pd.DataFrame({"Close": [10.0, float("nan"), 99.0], "Volume": [5, 5, 5]}, index=idx)
+
+    monkeypatch.setattr(market.yf, "Ticker", FakeTicker)
+    monkeypatch.setattr(market, "_hist_cache", {})
+    assert market.get_price_changes("AAA", as_of=real_date(2026, 12, 1)).price == 10.0
 
 
 def test_bars_after_the_pricing_day_are_ignored():
