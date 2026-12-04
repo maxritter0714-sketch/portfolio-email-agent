@@ -93,6 +93,7 @@ def load_portfolio(filepath: str | Path = DATA_DIR / "portfolio.csv") -> list[di
 
 
 _EXPORT_PATH = DATA_DIR / "finanzfluss_export.csv"
+_TR_EXPORT_PATH = DATA_DIR / "tr_transactions.csv"
 _UNMAPPED_PATH = DATA_DIR / "unmapped_isins.json"
 
 
@@ -100,8 +101,8 @@ def holdings_as_of(portfolio_path: str | Path = DATA_DIR / "portfolio.csv") -> d
     """Date the holdings were last exported.
 
     In GitHub Actions the workflow sets PORTFOLIO_AS_OF from the data repo's
-    last commit of the export (file mtimes there are just checkout time).
-    Locally, the export's file date is used, else portfolio.csv's.
+    last commit of the holdings file (file mtimes there are just checkout time).
+    Locally, the newest broker export's file date is used, else portfolio.csv's.
     """
     raw = os.getenv("PORTFOLIO_AS_OF", "").strip()
     if raw:
@@ -109,14 +110,13 @@ def holdings_as_of(portfolio_path: str | Path = DATA_DIR / "portfolio.csv") -> d
             return date.fromisoformat(raw)
         except ValueError:
             log.warning("Invalid PORTFOLIO_AS_OF=%r — falling back to file date", raw)
-    for path in (_EXPORT_PATH, Path(portfolio_path)):
-        if path.exists():
-            return date.fromtimestamp(path.stat().st_mtime)
-    return None
+    exports = [p for p in (_EXPORT_PATH, _TR_EXPORT_PATH) if p.exists()]
+    files = exports or [p for p in (Path(portfolio_path),) if p.exists()]
+    return date.fromtimestamp(max(p.stat().st_mtime for p in files)) if files else None
 
 
 def load_unmapped_isins(path: Path = _UNMAPPED_PATH) -> list[dict]:
-    """Holdings import_portfolio.py could not map to a ticker (left out of the report)."""
+    """Holdings the import could not map to a ticker (left out of the report)."""
     if not path.exists():
         return []
     try:
@@ -157,7 +157,7 @@ _CASHFLOWS_PATH = DATA_DIR / "cashflows.csv"
 
 
 def load_cashflows(path: Path = _CASHFLOWS_PATH) -> list[dict]:
-    """Daily invested/income totals written by import_cashflows.py, or [] if absent.
+    """Daily invested/income totals written by the broker import, or [] if absent.
 
     `orders` (one-off orders that day) is None for files written before that
     column existed.
