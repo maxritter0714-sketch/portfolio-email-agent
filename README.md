@@ -152,7 +152,7 @@ python agent.py --force             # send a real email now
 
 Runs in the cloud; your data stays in a separate private repo.
 
-1. Create a **private** repo (e.g. `portfolio-agent-data`) and upload your holdings: `portfolio.csv` (written by the Trade Republic import or by hand) **or** `finanzfluss_export.csv` (converted on every run; it wins if both are there). Add `isin_map.json`, `targets.json` and `cashflows.csv` if you use them. `history.csv` and `recommendations.csv` are created by the first run
+1. Create a **private** repo (e.g. `portfolio-agent-data`) and upload your holdings: `portfolio.csv` (written by the Trade Republic import or by hand) **or** `finanzfluss_export.csv` (converted on every run). If both are there, the one uploaded last is used. Add `isin_map.json`, `targets.json` and `cashflows.csv` if you use them. `history.csv` and `recommendations.csv` are created by the first run
 2. Create a fine-grained Personal Access Token for that repo with **Contents: Read and write**
 3. In this repo, under **Settings → Secrets and variables → Actions**, add:
    - `DATA_REPO_TOKEN`: the token from step 2
@@ -195,7 +195,7 @@ The export lists transactions, not positions, so the script replays the whole hi
 - `unmapped_isins.json`: positions without a ticker, which the email then lists as missing
 - `cashflows.csv`: daily totals for [paid in vs market gain](#9--paid-in-vs-market-gain-optional)
 
-> **Privacy:** the raw export contains every card payment and transfer. Keep it on your machine. Upload only the three files above to the private data repo, and delete `finanzfluss_export.csv` there if you switched from Finanzfluss, or the workflows keep using it.
+> **Privacy:** the raw export contains every card payment and transfer. Keep it on your machine. Upload only the three files above to the private data repo. An older `finanzfluss_export.csv` can stay there: the workflows use whichever holdings file was uploaded last, so you can switch between both sources at any time.
 
 The import stops and writes nothing if it meets a booking type it doesn't know, or if more shares were sold than held. Transfers from another broker are not supported yet and stop it too.
 

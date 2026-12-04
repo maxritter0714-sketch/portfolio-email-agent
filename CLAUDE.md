@@ -22,10 +22,10 @@ Stack: Python · yfinance · NewsAPI · Anthropic Claude · Gmail SMTP
 | `theme.py` | Shared colours for charts and email |
 | `holdings.py` | Shared by all imports: `Holding`, ISIN → ticker resolution, writes `data/portfolio.csv` and `data/unmapped_isins.json`. A new broker only needs to produce a list of `Holding` |
 | `import_traderepublic.py` | Replays the Trade Republic transaction export → `data/portfolio.csv` (FIFO buy price without fees) and `data/cashflows.csv`; `--reconcile` compares with a Finanzfluss export. Stops on unknown booking types instead of guessing |
-| `import_portfolio.py` | Alternative: converts Finanzfluss export CSV → `data/portfolio.csv` |
+| `import_portfolio.py` | Equal alternative: converts Finanzfluss export CSV → `data/portfolio.csv` |
 | `import_cashflows.py` | Alternative: reduces the Finanzfluss transactions export → daily `data/cashflows.csv` (only invested, dividends and one-off order count; private spending stays local) |
 | `paths.py` | `DATA_DIR` (`data/`) and `OUTPUT_DIR` (`output/`) — all file locations hang off these; override with `PORTFOLIO_DATA_DIR` / `PORTFOLIO_OUTPUT_DIR` |
-| `tools/` | `make_demo_data.py` (synthetic portfolio in `docs/demo/`) and `readme_screenshots.py` (Playwright → `docs/images/`) — README screenshots never use real data |
+| `tools/` | `newest_holdings.py` (used by both workflows: picks the holdings file committed last); `make_demo_data.py` (synthetic portfolio in `docs/demo/`) and `readme_screenshots.py` (Playwright → `docs/images/`) — README screenshots never use real data |
 | `data/` | All personal files, gitignored except `*.example`: `tr_transactions.csv` (raw Trade Republic export with all private spending, **never leaves this machine**), `finanzfluss_export.csv`, `portfolio.csv`, `history.csv`, `recommendations.csv` (append-only log of every recommendation; the prompt, the email's track record and the dashboard all read it), `cashflows.csv`, `isin_map.json`, `targets.json`, `dashboard_note.txt` (optional caveat shown on the dashboard), `last_sent.txt` (date of the last sent issue; later Saturday runs skip the email) |
 | `output/` | `agent.log`, `preview.html`, `dashboard.html` (gitignored) |
 | `.env` | API keys and Gmail credentials (never commit) |
@@ -38,7 +38,7 @@ Stack: Python · yfinance · NewsAPI · Anthropic Claude · Gmail SMTP
 3. Run: `python import_traderepublic.py --input data/tr_transactions.csv` (writes `portfolio.csv`, `unmapped_isins.json` and `cashflows.csv` in `data/`)
 4. Verify `data/portfolio.csv` looks correct
 5. Test: `python agent.py --force --preview`
-6. Upload only `portfolio.csv`, `unmapped_isins.json` and `cashflows.csv` to the data repo (the data repo itself stays flat; the workflow copies its files into `data/`). There must be no `finanzfluss_export.csv` there: the workflows would use it instead of `portfolio.csv`
+6. Upload only `portfolio.csv`, `unmapped_isins.json` and `cashflows.csv` to the data repo (the data repo itself stays flat; the workflow copies its files into `data/`). If `finanzfluss_export.csv` is there too, the workflows use whichever of the two was committed last (`tools/newest_holdings.py`), so switching sources only takes an upload
 
 An unknown booking type stops the import. Look up what it does, then add it to the type sets at the top of `import_traderepublic.py` with a synthetic test.
 
