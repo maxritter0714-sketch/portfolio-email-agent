@@ -74,7 +74,7 @@ Open `output/preview.html` in a browser. When it looks right, set up Gmail (step
 
 > **Heads up:** this was built for personal use and may need some adapting:
 > - It is built around **EUR as the base currency**
-> - The import scripts expect a **Finanzfluss** export; other brokers need different column names, or a hand-kept `portfolio.csv`
+> - The import scripts read **Trade Republic** and **Finanzfluss** exports; for other brokers, keep `portfolio.csv` by hand or add an import (it only has to return a list of `Holding`, see `holdings.py`)
 > - **ISIN → ticker overrides** live in `data/isin_map.json` (gitignored). Most ISINs resolve automatically via OpenFIGI; copy `data/isin_map.json.example` only if you need corrections
 
 ---
@@ -122,7 +122,7 @@ RECIPIENT_EMAIL=you@gmail.com
 
 ### 4 — Set up your portfolio
 
-> **Finanzfluss user?** Skip this and use the [import script](#7--update-your-holdings-finanzfluss-users). It writes `data/portfolio.csv` for you.
+> **Trade Republic or Finanzfluss user?** Skip this and use the [import script](#7--update-your-holdings). It writes `data/portfolio.csv` for you.
 
 All personal files live in `data/` (gitignored except the `*.example` templates); logs and previews go to `output/`.
 
@@ -152,7 +152,7 @@ python agent.py --force             # send a real email now
 
 Runs in the cloud; your data stays in a separate private repo.
 
-1. Create a **private** repo (e.g. `portfolio-agent-data`) and upload your holdings: `finanzfluss_export.csv` (converted on every run) or a hand-kept `portfolio.csv`. Add `isin_map.json`, `targets.json` and `cashflows.csv` if you use them. `history.csv` and `recommendations.csv` are created by the first run
+1. Create a **private** repo (e.g. `portfolio-agent-data`) and upload your holdings: `portfolio.csv` (written by the Trade Republic import or by hand) **or** `finanzfluss_export.csv` (converted on every run; it wins if both are there). Add `isin_map.json`, `targets.json` and `cashflows.csv` if you use them. `history.csv` and `recommendations.csv` are created by the first run
 2. Create a fine-grained Personal Access Token for that repo with **Contents: Read and write**
 3. In this repo, under **Settings → Secrets and variables → Actions**, add:
    - `DATA_REPO_TOKEN`: the token from step 2
@@ -178,7 +178,30 @@ The snapshot pushes `history.csv` back to the private repo, the report also `rec
 30 22 * * 1-5 cd /path/to/portfolio-email-agent && /usr/bin/python3 agent.py --data-only >> output/agent.log 2>&1
 ```
 
-### 7 — Update your holdings (Finanzfluss users)
+### 7 — Update your holdings
+
+#### Trade Republic
+
+1. App → **Service** → **Kontoauszüge** → **Transaktionsexport**, full history, save as `data/tr_transactions.csv`
+2. Run:
+
+```bash
+python import_traderepublic.py --input data/tr_transactions.csv
+```
+
+The export lists transactions, not positions, so the script replays the whole history, including splits, mergers and bonus shares. It writes three files to `data/`:
+
+- `portfolio.csv`: open stocks and funds. The buy price follows FIFO (a sale uses up the oldest shares first) and excludes order fees. Crypto, derivatives and subscription rights are left out
+- `unmapped_isins.json`: positions without a ticker, which the email then lists as missing
+- `cashflows.csv`: daily totals for [paid in vs market gain](#9--paid-in-vs-market-gain-optional)
+
+> **Privacy:** the raw export contains every card payment and transfer. Keep it on your machine. Upload only the three files above to the private data repo, and delete `finanzfluss_export.csv` there if you switched from Finanzfluss, or the workflows keep using it.
+
+The import stops and writes nothing if it meets a booking type it doesn't know, or if more shares were sold than held. Transfers from another broker are not supported yet and stop it too.
+
+Switching from Finanzfluss? `--reconcile` compares both sources on the day of your last `data/finanzfluss_export.csv`, lists differences and writes nothing. If the file date is not the export date, add `--as-of YYYY-MM-DD`.
+
+#### Finanzfluss
 
 1. Finanzfluss → **Portfolio** → **Depot** → **Export**, save as `data/finanzfluss_export.csv`
 2. Run:
@@ -187,13 +210,17 @@ The snapshot pushes `history.csv` back to the private repo, the report also `rec
 python import_portfolio.py --input data/finanzfluss_export.csv
 ```
 
-ISINs are resolved in this order: your `data/isin_map.json` overrides → [OpenFIGI](https://www.openfigi.com) (free bulk API) → yfinance search (slow fallback). The override file is only a correction layer: for ISINs OpenFIGI can't resolve, or ETFs where it picks the wrong listing (London instead of Xetra). Certificates and warrants are skipped, as are positions with zero shares.
+Certificates and warrants are skipped, as are positions with zero shares.
+
+#### Tickers
+
+ISINs are resolved in this order: your `data/isin_map.json` overrides → [OpenFIGI](https://www.openfigi.com) (free bulk API) → yfinance search (slow fallback). The override file is only a correction layer: for ISINs OpenFIGI can't resolve, or ETFs where it picks the wrong listing (London instead of Xetra).
 
 ```bash
 cp data/isin_map.json.example data/isin_map.json   # only if you need overrides
 ```
 
-The import stops without rewriting `portfolio.csv` when a share count or price in the export can't be read, or when OpenFIGI can't be reached after three attempts. Otherwise those holdings would silently drop out.
+Both imports stop without rewriting `portfolio.csv` when a share count or price in the export can't be read, or when OpenFIGI can't be reached after three attempts. Otherwise those holdings would silently drop out.
 
 > OpenFIGI allows 25 requests/min without a key and 250/min with a free one (`OPENFIGI_API_KEY` in `.env`). This only matters with a few hundred holdings.
 
@@ -208,13 +235,13 @@ The email then shows each group's drift. Groups more than `tolerance_pct` points
 
 ### 9 — Paid in vs market gain (optional)
 
-Export your account transactions from Finanzfluss as `data/finanzfluss_transactions.csv`, then:
+The Trade Republic import already writes `data/cashflows.csv`. With Finanzfluss, export your account transactions as `data/finanzfluss_transactions.csv`, then:
 
 ```bash
 python import_cashflows.py --input data/finanzfluss_transactions.csv
 ```
 
-This writes `data/cashflows.csv`, which holds only daily totals: money invested (buys minus sells), dividends and interest, and the number of one-off orders. Private spending, counterparties and transfers are dropped. Upload `cashflows.csv` (never the raw export) to the private data repo.
+`cashflows.csv` holds only daily totals: money invested (buys minus sells), dividends and interest, and the number of one-off orders. Private spending, counterparties and transfers are dropped. Upload `cashflows.csv` (never the raw export) to the private data repo.
 
 With it, the masthead splits the value change into paid in vs market, and shows a **Total** return: today's value minus everything ever paid in, including realised gains of sold positions. This assumes every purchase ran through that one account. Holdings moved in from another broker would count as gains.
 
@@ -302,7 +329,9 @@ python tools/readme_screenshots.py                 # needs: pip install playwrig
 | `claude_report.py` | Claude analysis, headline, recommendation memory |
 | `email_html.py`, `theme.py` | HTML email and shared colours |
 | `dashboard.py`, `analytics.py`, `templates/dashboard.html` | Interactive dashboard |
+| `import_traderepublic.py` | Trade Republic import |
 | `import_portfolio.py`, `import_cashflows.py` | Finanzfluss imports |
+| `holdings.py` | Shared by the imports: ticker resolution, writes `portfolio.csv` |
 | `tools/` | Demo data and screenshot scripts |
 | `tests/` | `python -m pytest`; lint with `ruff check .` (both run in CI) |
 

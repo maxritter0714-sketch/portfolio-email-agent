@@ -20,25 +20,34 @@ Stack: Python · yfinance · NewsAPI · Anthropic Claude · Gmail SMTP
 | `claude_report.py` | Claude analysis, headline, recommendation log and track record |
 | `email_html.py` | HTML email builder |
 | `theme.py` | Shared colours for charts and email |
-| `import_portfolio.py` | Converts Finanzfluss export CSV → `data/portfolio.csv` |
-| `import_cashflows.py` | Reduces the Finanzfluss transactions export → daily `data/cashflows.csv` (only invested, dividends and one-off order count; private spending stays local) |
+| `holdings.py` | Shared by all imports: `Holding`, ISIN → ticker resolution, writes `data/portfolio.csv` and `data/unmapped_isins.json`. A new broker only needs to produce a list of `Holding` |
+| `import_traderepublic.py` | Replays the Trade Republic transaction export → `data/portfolio.csv` (FIFO buy price without fees) and `data/cashflows.csv`; `--reconcile` compares with a Finanzfluss export. Stops on unknown booking types instead of guessing |
+| `import_portfolio.py` | Alternative: converts Finanzfluss export CSV → `data/portfolio.csv` |
+| `import_cashflows.py` | Alternative: reduces the Finanzfluss transactions export → daily `data/cashflows.csv` (only invested, dividends and one-off order count; private spending stays local) |
 | `paths.py` | `DATA_DIR` (`data/`) and `OUTPUT_DIR` (`output/`) — all file locations hang off these; override with `PORTFOLIO_DATA_DIR` / `PORTFOLIO_OUTPUT_DIR` |
 | `tools/` | `make_demo_data.py` (synthetic portfolio in `docs/demo/`) and `readme_screenshots.py` (Playwright → `docs/images/`) — README screenshots never use real data |
-| `data/` | All personal files, gitignored except `*.example`: `finanzfluss_export.csv`, `portfolio.csv`, `history.csv`, `recommendations.csv` (append-only log of every recommendation; the prompt, the email's track record and the dashboard all read it), `cashflows.csv`, `isin_map.json`, `targets.json`, `dashboard_note.txt` (optional caveat shown on the dashboard), `last_sent.txt` (date of the last sent issue; later Saturday runs skip the email) |
+| `data/` | All personal files, gitignored except `*.example`: `tr_transactions.csv` (raw Trade Republic export with all private spending, **never leaves this machine**), `finanzfluss_export.csv`, `portfolio.csv`, `history.csv`, `recommendations.csv` (append-only log of every recommendation; the prompt, the email's track record and the dashboard all read it), `cashflows.csv`, `isin_map.json`, `targets.json`, `dashboard_note.txt` (optional caveat shown on the dashboard), `last_sent.txt` (date of the last sent issue; later Saturday runs skip the email) |
 | `output/` | `agent.log`, `preview.html`, `dashboard.html` (gitignored) |
 | `.env` | API keys and Gmail credentials (never commit) |
 | `requirements.txt` | Python dependencies |
 | `ruff.toml` | Lint rules; CI runs `ruff check .` before `pytest -q` |
 
 ## Workflow — updating holdings
-1. Export from Finanzfluss → save as `data/finanzfluss_export.csv`
+1. Trade Republic app → Service → Kontoauszüge → Transaktionsexport (full history) → save as `data/tr_transactions.csv`. It contains all card payments: never commit, upload or print it
 2. Add any new ISIN overrides to `data/isin_map.json` (copy from `data/isin_map.json.example` if it doesn't exist yet — gitignored, never commit)
-3. Run: `python import_portfolio.py --input data/finanzfluss_export.csv`
+3. Run: `python import_traderepublic.py --input data/tr_transactions.csv` (writes `portfolio.csv`, `unmapped_isins.json` and `cashflows.csv` in `data/`)
 4. Verify `data/portfolio.csv` looks correct
-5. Optional: export account transactions as `data/finanzfluss_transactions.csv` (gitignored, contains private spending — never upload it), run `python import_cashflows.py --input data/finanzfluss_transactions.csv`, upload only `data/cashflows.csv` to the data repo (the data repo itself stays flat; the workflow copies its files into `data/`)
-6. Test: `python agent.py --force --preview`
+5. Test: `python agent.py --force --preview`
+6. Upload only `portfolio.csv`, `unmapped_isins.json` and `cashflows.csv` to the data repo (the data repo itself stays flat; the workflow copies its files into `data/`). There must be no `finanzfluss_export.csv` there: the workflows would use it instead of `portfolio.csv`
 
-The import exits without rewriting `data/portfolio.csv` when a number in the export is unreadable or OpenFIGI stays unreachable or keeps returning fewer results than ISINs; rerun it rather than editing the CSV by hand.
+An unknown booking type stops the import. Look up what it does, then add it to the type sets at the top of `import_traderepublic.py` with a synthetic test.
+
+**Alternative, Finanzfluss:**
+1. Export from Finanzfluss → save as `data/finanzfluss_export.csv`
+2. Run: `python import_portfolio.py --input data/finanzfluss_export.csv`
+3. Optional: export account transactions as `data/finanzfluss_transactions.csv` (gitignored, contains private spending — never upload it), run `python import_cashflows.py --input data/finanzfluss_transactions.csv`, upload only `data/finanzfluss_export.csv` and `data/cashflows.csv` to the data repo
+
+Both imports exit without rewriting `data/portfolio.csv` when a number in the export is unreadable or OpenFIGI stays unreachable or keeps returning fewer results than ISINs; rerun them rather than editing the CSV by hand.
 
 ## ISIN map rules
 - Resolution priority: `data/isin_map.json` overrides (gitignored, personal) → OpenFIGI bulk API (Bloomberg, free, 100 ISINs per call) → yfinance Search API (slow, unreliable — last resort)
