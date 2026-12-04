@@ -72,8 +72,8 @@ from news import (
 from paths import OUTPUT_DIR
 from portfolio_io import (
     already_sent,
+    due_saturday,
     holdings_as_of,
-    is_send_saturday,
     issue_number,
     load_cashflows,
     load_portfolio,
@@ -161,7 +161,7 @@ def inline_chart_images(html: str, chart_files: dict[str, str]) -> str:
 
 # ── History ───────────────────────────────────────────────────────────────────
 def pricing_day() -> date:
-    """The trading day a run's prices belong to: the S&P 500's last session.
+    """The trading day a run's prices belong to: the S&P 500's last finished session.
 
     Holdings are valued at their close on or before this day, so the result
     does not depend on when the run starts or on which markets have reopened.
@@ -320,7 +320,7 @@ def _load_holdings() -> tuple[list[dict], dict, dict[str, float], list[dict], li
 def _research(positions: list[dict], fx_rates: dict[str, float]) -> Research:
     """Benchmarks, news, risk figures, events and allocation drift for the holdings."""
     log.info("Fetching benchmark data…")
-    benchmarks = fetch_benchmarks(fx_rates)
+    benchmarks = fetch_benchmarks(fx_rates, as_of=pricing_day())
 
     log.info("Fetching portfolio news…")
     port_news = fetch_portfolio_news(positions)
@@ -453,18 +453,18 @@ def main() -> None:
         run_data_only()
         return
 
-    if not args.force and not is_send_saturday():
+    if not args.force and due_saturday() is None:
         msg = (
-            "Today is not a fortnight send Saturday. "
+            "No issue is due today (every other Saturday, or the Sunday after). "
             "Use --force to run anyway."
         )
         log.info(msg)
         print(msg)
         return
 
-    # Several runs are scheduled each Saturday; the first one sends, --force always does.
+    # Several runs are scheduled per issue; the first one sends, --force always does.
     if not args.force and not args.preview and already_sent():
-        msg = "Today's issue was already sent. Use --force to send it again."
+        msg = "This issue was already sent. Use --force to send it again."
         log.info(msg)
         print(msg)
         return

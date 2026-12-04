@@ -2,9 +2,10 @@ name: Portfolio Report
 
 on:
   schedule:
-    # GitHub starts scheduled runs hours late (4-9 h seen), so several early runs are
+    # GitHub starts scheduled runs hours late (up to 23 h seen), so several early runs are
     # queued off the full hour. The first that starts sends; later ones find
-    # last_sent.txt dated today and skip the email.
+    # its date in last_sent.txt and skip the email. A run that slips into Sunday still
+    # sends an issue Saturday missed.
     - cron: '17 0 * * 6'
     - cron: '17 2 * * 6'
     - cron: '17 4 * * 6'

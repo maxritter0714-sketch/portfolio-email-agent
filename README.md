@@ -165,7 +165,7 @@ Two workflows then run on their own:
 | Workflow | When | What |
 |---|---|---|
 | `snapshot.yml` | Mon–Fri 22:30 UTC | One `history.csv` row per trading day (prices only: no Claude, no email) |
-| `report.yml` | Saturdays 00:17, 02:17, 04:17 UTC | Fills Friday's row if the snapshot missed it; sends the full email on every other Saturday. GitHub starts scheduled runs hours late, so the first run that starts sends and the others skip (`last_sent.txt`) |
+| `report.yml` | Saturdays 00:17, 02:17, 04:17 UTC | Fills Friday's row if the snapshot missed it; sends the full email on every other Saturday. GitHub starts scheduled runs hours late, so the first run that starts sends and the others skip (`last_sent.txt`). A run delayed into Sunday still sends an issue that Saturday missed |
 
 The snapshot pushes `history.csv` back to the private repo, the report also `recommendations.csv` and `last_sent.txt`. Both share a concurrency group, so they never push at the same time. For a test email: **Actions → Portfolio Report → Run workflow → Force full report**.
 
@@ -287,7 +287,7 @@ HTML email ──→ Gmail SMTP ──→ your inbox
 
 - **Deposit-free history.** Each `history.csv` row chains the EUR price return of your current holdings. Money paid in or taken out never shows up as performance. Every run recomputes the last 10 rows from final closes, so a close that wasn't in yet heals the next day. The S&P 500 line uses the same day's EUR/USD close as the portfolio, and its recent rows are recomputed too. The chart appears once four indexed rows exist.
 - **Recommendation memory.** Every call is appended to `recommendations.csv`. Each report reads the open calls from it, dated from the issue that first made them, so Claude can follow up and repeating a call doesn't restart its clock. The email's track record and the dashboard score calls the same way: against the MSCI World since the day they were made.
-- **No row from incomplete data.** Holdings are valued at their close on the S&P 500's last session. If a holding has no price, a currency has no live FX rate or that session can't be read, no `history.csv` row is written and the snapshot run fails, so a gap stays visible instead of a wrong total. The same happens when the index would move more than 25 % in one step; the log names the holdings behind it. The Saturday report still goes out.
+- **No row from incomplete data.** Holdings are valued at their close on the S&P 500's last finished session; a run during New York trading hours uses the day before. If a holding has no price, a currency has no live FX rate or that session can't be read, no `history.csv` row is written and the snapshot run fails, so a gap stays visible instead of a wrong total. The same happens when the index would move more than 25 % in one step; the log names the holdings behind it. The Saturday report still goes out.
 - **No half-written email.** The run stops before sending if Claude's answer is cut off, a section is empty, or no suggestion can be read.
 - **Warnings.** A banner under the masthead flags a holdings or cash-flow export older than 30 days, and holdings whose ISIN couldn't be mapped.
 
