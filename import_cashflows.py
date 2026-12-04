@@ -70,14 +70,30 @@ def daily_cashflows(rows: list[dict], account: str = DEFAULT_ACCOUNT) -> list[di
                 orders[day] += 1
         else:
             income[day] += amount
-    # A zero row on the export's last booking day marks how far the data
-    # reaches, even when nothing was invested in the final weeks.
+    return daily_rows(invested, income, orders, last_day)
+
+
+def daily_rows(
+    invested: dict[str, float], income: dict[str, float], orders: dict[str, int], last_day: str,
+) -> list[dict]:
+    """cashflows.csv rows from per-day totals, oldest first.
+
+    A zero row on the export's last booking day marks how far the data
+    reaches, even when nothing was invested in the final weeks.
+    """
     days = sorted(set(invested) | set(income) | ({last_day} if last_day else set()))
     return [
-        {"date": d, "invested_eur": round(invested[d], 2), "income_eur": round(income[d], 2),
-         "orders": orders[d]}
+        {"date": d, "invested_eur": round(invested.get(d, 0.0), 2),
+         "income_eur": round(income.get(d, 0.0), 2), "orders": orders.get(d, 0)}
         for d in days
     ]
+
+
+def write_cashflows(flows: list[dict], output_path: str | Path = DATA_DIR / "cashflows.csv") -> None:
+    with open(output_path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(OUTPUT_COLUMNS))
+        writer.writeheader()
+        writer.writerows(flows)
 
 
 def convert(input_path: str, output_path: str | Path = DATA_DIR / "cashflows.csv",
@@ -90,10 +106,7 @@ def convert(input_path: str, output_path: str | Path = DATA_DIR / "cashflows.csv
     with open(path, newline="", encoding="utf-8-sig") as fh:
         rows = list(csv.DictReader(fh))
     flows = daily_cashflows(rows, account)
-    with open(output_path, "w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(OUTPUT_COLUMNS))
-        writer.writeheader()
-        writer.writerows(flows)
+    write_cashflows(flows, output_path)
     return len(flows)
 
 
