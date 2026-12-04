@@ -1,4 +1,5 @@
 ﻿"""Tests for pure functions across the agent modules."""
+import os
 from datetime import date as real_date
 from types import SimpleNamespace
 
@@ -1646,9 +1647,22 @@ def test_holdings_as_of_prefers_env(monkeypatch):
 def test_holdings_as_of_falls_back_to_file_date(tmp_path, monkeypatch):
     monkeypatch.delenv("PORTFOLIO_AS_OF", raising=False)
     monkeypatch.setattr(portfolio_io, "_EXPORT_PATH", tmp_path / "missing.csv")
+    monkeypatch.setattr(portfolio_io, "_TR_EXPORT_PATH", tmp_path / "missing_too.csv")
     portfolio = tmp_path / "portfolio.csv"
     portfolio.write_text("ticker\n", encoding="utf-8")
     assert portfolio_io.holdings_as_of(str(portfolio)) == real_date.today()
+
+
+def test_holdings_as_of_uses_the_newest_broker_export(tmp_path, monkeypatch):
+    monkeypatch.delenv("PORTFOLIO_AS_OF", raising=False)
+    old, new = tmp_path / "finanzfluss_export.csv", tmp_path / "tr_transactions.csv"
+    for path, day in ((old, real_date(2026, 1, 10)), (new, real_date(2026, 2, 20))):
+        path.write_text("x\n", encoding="utf-8")
+        noon = pd.Timestamp(day).timestamp() + 12 * 3600
+        os.utime(path, (noon, noon))
+    monkeypatch.setattr(portfolio_io, "_EXPORT_PATH", old)
+    monkeypatch.setattr(portfolio_io, "_TR_EXPORT_PATH", new)
+    assert portfolio_io.holdings_as_of(tmp_path / "portfolio.csv") == real_date(2026, 2, 20)
 
 
 def test_load_unmapped_isins_missing_file(tmp_path):

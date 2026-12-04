@@ -462,13 +462,13 @@ def _data_warning_html(
     if flows_as_of and (today - flows_as_of).days > HOLDINGS_STALE_DAYS:
         lines.append(
             f"Cash-flow data ends {flows_as_of.strftime('%d %b %Y')}, so the paid-in vs "
-            f"market split is unreliable — refresh the Finanzfluss transactions export."
+            f"market split is unreliable — refresh the transactions export."
         )
     if holdings_as_of and (today - holdings_as_of).days > HOLDINGS_STALE_DAYS:
         lines.append(
             f"Holdings data is {(today - holdings_as_of).days} days old "
             f"(exported {holdings_as_of.strftime('%d %b %Y')}). Purchases and sales "
-            f"since then are missing — refresh the Finanzfluss export."
+            f"since then are missing — refresh the holdings export."
         )
     if unmapped:
         n = len(unmapped)
