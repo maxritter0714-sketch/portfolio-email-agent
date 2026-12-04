@@ -1,7 +1,8 @@
-﻿"""Tests for pure functions in import_portfolio.py."""
+﻿"""Tests for import_portfolio.py and the ticker resolution in holdings.py."""
 import pytest
 
-from import_portfolio import _pick_ticker_from_figi, parse_german_float
+from holdings import _pick_ticker_from_figi
+from import_portfolio import parse_german_float
 
 # ── parse_german_float ────────────────────────────────────────────────────────
 
@@ -50,6 +51,7 @@ def test_pick_ticker_unknown_exchange():
 def test_convert_writes_unmapped_isins(tmp_path, monkeypatch):
     import json
 
+    import holdings
     import import_portfolio
 
     export = tmp_path / "export.csv"
@@ -59,9 +61,9 @@ def test_convert_writes_unmapped_isins(tmp_path, monkeypatch):
         "Unknown AG,DE000TEST001,2,\"5,00\",Aktie\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(import_portfolio, "ISIN_TO_TICKER", {"US0000000001": "MAP"})
-    monkeypatch.setattr(import_portfolio, "bulk_openfigi_lookup", lambda isins, verbose=True: {})
-    monkeypatch.setattr(import_portfolio, "try_yfinance_search", lambda isin, name: None)
+    monkeypatch.setattr(holdings, "ISIN_TO_TICKER", {"US0000000001": "MAP"})
+    monkeypatch.setattr(holdings, "bulk_openfigi_lookup", lambda isins, verbose=True: {})
+    monkeypatch.setattr(holdings, "try_yfinance_search", lambda isin, name: None)
 
     out = tmp_path / "portfolio.csv"
     count, warnings = import_portfolio.convert(str(export), str(out), verbose=False)
@@ -80,7 +82,7 @@ def test_parse_german_float_rejects_an_unreadable_number():
 def test_openfigi_outage_raises_instead_of_dropping_holdings(monkeypatch):
     import requests
 
-    import import_portfolio
+    import holdings
 
     calls = []
 
@@ -89,16 +91,16 @@ def test_openfigi_outage_raises_instead_of_dropping_holdings(monkeypatch):
         raise requests.ConnectionError("down")
 
     monkeypatch.setattr(requests, "post", failing_post)
-    monkeypatch.setattr(import_portfolio.time, "sleep", lambda seconds: None)
-    with pytest.raises(import_portfolio.OpenFigiUnavailable):
-        import_portfolio.bulk_openfigi_lookup(["US0378331005"], verbose=False)
-    assert len(calls) == import_portfolio._OPENFIGI_ATTEMPTS
+    monkeypatch.setattr(holdings.time, "sleep", lambda seconds: None)
+    with pytest.raises(holdings.OpenFigiUnavailable):
+        holdings.bulk_openfigi_lookup(["US0378331005"], verbose=False)
+    assert len(calls) == holdings._OPENFIGI_ATTEMPTS
 
 
 def test_openfigi_short_reply_raises_instead_of_dropping_the_last_isins(monkeypatch):
     import requests
 
-    import import_portfolio
+    import holdings
 
     class ShortReply:
         def raise_for_status(self):
@@ -108,6 +110,6 @@ def test_openfigi_short_reply_raises_instead_of_dropping_the_last_isins(monkeypa
             return [{"data": [{"ticker": "AAPL", "exchCode": "US"}]}]  # one answer for two ISINs
 
     monkeypatch.setattr(requests, "post", lambda *args, **kwargs: ShortReply())
-    monkeypatch.setattr(import_portfolio.time, "sleep", lambda seconds: None)
-    with pytest.raises(import_portfolio.OpenFigiUnavailable, match="expected 2 results"):
-        import_portfolio.bulk_openfigi_lookup(["US0378331005", "US5949181045"], verbose=False)
+    monkeypatch.setattr(holdings.time, "sleep", lambda seconds: None)
+    with pytest.raises(holdings.OpenFigiUnavailable, match="expected 2 results"):
+        holdings.bulk_openfigi_lookup(["US0378331005", "US5949181045"], verbose=False)
