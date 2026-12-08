@@ -386,6 +386,44 @@ def _fill_unfinalized_close(
     return out
 
 
+# A close this many times above or below its neighbours is a bad Yahoo print,
+# not a market move: LCJP.L intermittently returned its price in yen as GBP (~200x).
+_SPIKE_FACTOR = 3.0
+
+
+def _drop_price_spikes(close: pd.Series, symbol: str = "?") -> pd.Series:
+    """Drop closes that jump by `_SPIKE_FACTOR` or more against every neighbour.
+
+    A middle bar counts when it is off against both neighbours, so a level shift
+    that persists (an unadjusted split) stays. The last bar has only one
+    neighbour and counts on that alone: the holding is then valued at the close
+    before, and a later run repairs the day once Yahoo corrects the print.
+    """
+    values = close.astype(float).to_numpy()
+    n = len(values)
+    if n < 2:
+        return close
+
+    def off(i: int, j: int) -> bool:
+        a, b = values[i], values[j]
+        if not (math.isfinite(a) and math.isfinite(b)) or a <= 0 or b <= 0:
+            return False
+        ratio = a / b
+        return ratio >= _SPIKE_FACTOR or ratio <= 1 / _SPIKE_FACTOR
+
+    bad = [i for i in range(1, n - 1) if off(i, i - 1) and off(i, i + 1)]
+    # The last bar is checked against the nearest close that stays.
+    before_last = max(i for i in range(n - 1) if i not in bad)
+    if off(n - 1, before_last):
+        bad.append(n - 1)
+    if not bad:
+        return close
+    for i in bad:
+        log.warning("%s: ignoring implausible close %.4f on %s",
+                    symbol, values[i], pd.Timestamp(close.index[i]).date())
+    return close.drop(close.index[bad])
+
+
 @dataclass(frozen=True)
 class PriceData:
     """One symbol's latest price, window returns and fund data."""
@@ -420,6 +458,7 @@ def get_price_changes(
     # still open or today's bar hasn't been finalized at fetch time — so
     # "current" never picks up a NaN price.
     hist = hist[hist["Close"].notna()]
+    hist = hist.loc[_drop_price_spikes(hist["Close"], symbol).index]
     if hist.empty:
         raise ValueError(f"No finalized price history returned for {symbol}")
 
@@ -588,6 +627,7 @@ def year_of_closes(symbol: str) -> pd.Series:
         return cached
     ticker = yf.Ticker(symbol)
     close = _fill_unfinalized_close(ticker, ticker.history(period="1y"))["Close"]
+    close = _drop_price_spikes(close, symbol)
     _hist_cache[symbol] = close
     return close
 

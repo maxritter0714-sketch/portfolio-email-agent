@@ -1361,6 +1361,53 @@ def test_bars_after_the_pricing_day_are_ignored():
     assert market._bars_up_to(hist, None) is hist
 
 
+def _closes(values):
+    return pd.Series(values, index=pd.date_range("2026-12-01", periods=len(values), freq="B"))
+
+
+def test_a_last_close_in_the_wrong_currency_is_ignored():
+    # 8 Dec 2026: LCJP.L's 7 Dec close came back in yen (~4030) under GBP.
+    kept = market._drop_price_spikes(_closes([19.43, 19.65, 19.43, 4030.0]), "LCJP.L")
+    assert list(kept) == [19.43, 19.65, 19.43]
+
+
+def test_an_isolated_spike_inside_the_year_is_ignored():
+    kept = market._drop_price_spikes(_closes([19.4, 4030.0, 19.2, 19.3]))
+    assert list(kept) == [19.4, 19.2, 19.3]
+    assert list(market._drop_price_spikes(_closes([19.4, 0.09, 19.2]))) == [19.4, 19.2]
+
+
+def test_lasting_level_shifts_and_real_moves_are_kept():
+    unadjusted_split = _closes([100.0, 101.0, 25.0, 25.5])  # stays at the new level
+    assert market._drop_price_spikes(unadjusted_split).equals(unadjusted_split)
+    crash = _closes([100.0, 40.0, 38.0])  # -60 % in a day, below the factor
+    assert market._drop_price_spikes(crash).equals(crash)
+    with_gap = _closes([19.4, float("nan"), 19.5])
+    assert market._drop_price_spikes(with_gap).equals(with_gap)
+
+
+def test_get_price_changes_values_the_holding_at_the_close_before_a_spike(monkeypatch):
+    idx = pd.to_datetime(["2026-12-03", "2026-12-04", "2026-12-07"]).tz_localize("Europe/London")
+
+    class FakeTicker:
+        fast_info = {"currency": "GBP"}
+        history_metadata = {"currency": "GBP"}
+        info: dict = {}
+
+        def __init__(self, symbol):
+            pass
+
+        def history(self, period):
+            return pd.DataFrame({"Close": [19.65, 19.43, 4030.0], "Volume": [5, 5, 5]}, index=idx)
+
+    monkeypatch.setattr(market.yf, "Ticker", FakeTicker)
+    monkeypatch.setattr(market, "_hist_cache", {})
+    quote = market.get_price_changes("LCJP.L", as_of=real_date(2026, 12, 7))
+    assert quote.price == 19.43
+    # The stale-close check sees the older last bar, so a later run repairs the row.
+    assert pd.Timestamp(market.cached_closes("LCJP.L").index[-1]).date() == real_date(2026, 12, 4)
+
+
 def test_history_row_carries_the_issue_of_the_pricing_day(monkeypatch):
     import agent
     friday = pd.Series([7400.0], index=pd.to_datetime(["2026-10-30"]))
