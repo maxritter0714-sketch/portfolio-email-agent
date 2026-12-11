@@ -1279,6 +1279,44 @@ def test_repair_anchor_keeps_older_rows_fixed():
     assert history._repair_anchor(rows[:3]) == rows[0]
 
 
+def test_value_on_day_uses_that_days_closes_and_fx(monkeypatch):
+    # Run-time FX (0.5 USD, 1.0 GBP) is a day later; the row belongs to 17 Nov.
+    idx = pd.to_datetime(["2026-11-17", "2026-11-18"])
+    monkeypatch.setattr(market, "_hist_cache", {
+        "USD1": pd.Series([100.0, 120.0], index=idx),
+        "GBX1": pd.Series([500.0, 900.0], index=idx),
+        "EUR1": pd.Series([10.0, 11.0], index=idx),
+    })
+    monkeypatch.setattr(market, "_fx_hist_cache", {
+        "USD": pd.Series([0.90, 0.80], index=idx),
+        "GBP": pd.Series([1.20, 1.10], index=idx),
+    })
+    positions = [
+        {"ticker": "USD1", "shares": 2.0, "currency": "USD", "value_eur": 120.0},
+        {"ticker": "GBX1", "shares": 10.0, "currency": "GBp", "value_eur": 90.0},
+        {"ticker": "EUR1", "shares": 3.0, "currency": "EUR", "value_eur": 33.0},
+    ]
+    value = history.value_on_day(positions, {"USD": 0.5, "GBP": 1.0}, real_date(2026, 11, 17))
+    assert value == pytest.approx(2 * 100 * 0.90 + 10 * 5.0 * 1.20 + 3 * 10.0)
+
+
+def test_value_on_day_keeps_value_eur_without_closes(monkeypatch):
+    monkeypatch.setattr(market, "_hist_cache", {
+        "LATE": pd.Series([10.0], index=pd.to_datetime(["2026-11-18"])),
+    })
+    positions = [{"ticker": "NONE", "shares": 1.0, "currency": "EUR", "value_eur": 50.0},
+                 {"ticker": "LATE", "shares": 1.0, "currency": "EUR", "value_eur": 10.0}]
+    assert history.value_on_day(positions, {"EUR": 1.0}, real_date(2026, 11, 17)) == 60.0
+
+
+def test_append_history_stores_the_given_total(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "_HISTORY_PATH", tmp_path / "history.csv")
+    monkeypatch.setattr(market, "_hist_cache", {market.SP500_INDEX: pd.Series([6000.0])})
+    assert history.append_history({"total_value_eur": 1000.0}, 7, day=real_date(2026, 11, 17),
+                                  total_value_eur=987.654)
+    assert history._read_history()[0]["total_value_eur"] == "987.65"
+
+
 def test_stale_holdings_names_a_close_missing_for_the_pricing_day(monkeypatch):
     monkeypatch.setattr(market, "_hist_cache", {
         "OLD": pd.Series([1.0], index=pd.to_datetime(["2026-11-18"])),

@@ -200,6 +200,26 @@ def _period_moves(
     return moves
 
 
+def value_on_day(positions: list[dict], fx_rates: dict[str, float], day: date) -> float:
+    """EUR value of the holdings at each one's close on or before `day`, at that day's FX close.
+
+    The positions' own `value_eur` uses the FX rate at run time, which for a
+    snapshot is the next day's; the index already uses the day's FX close, so
+    the stored total is put on the same rate. A holding without cached closes
+    keeps its `value_eur`.
+    """
+    total = 0.0
+    for p in positions:
+        close = market.cached_closes(p["ticker"])
+        eur = None if close is None else _to_eur_close(close, p.get("currency", "USD"), fx_rates).dropna()
+        upto = None if eur is None else eur[eur.index <= pd.Timestamp(day)]
+        if upto is None or upto.empty:
+            total += float(p.get("value_eur", 0.0))
+        else:
+            total += p["shares"] * float(upto.iloc[-1])
+    return total
+
+
 # A bad Yahoo price once put a ~5x total into a row; the chained index kept the jump for good.
 MAX_INDEX_MOVE = 0.25
 
@@ -231,12 +251,15 @@ def append_history(
     port_index: float | None = None,
     sp500_eur: float | None = None,
     day: date | None = None,
+    total_value_eur: float | None = None,
 ) -> bool:
     """Append one row to history.csv per (date, source) pair; returns whether a row was written.
 
     `day` is the trading day the prices belong to (default: today), so a
     weekend run after the Friday snapshot finds Friday's row and skips.
+    `total_value_eur` overrides the summary's total (see `value_on_day`).
     """
+    total = summary["total_value_eur"] if total_value_eur is None else total_value_eur
     today_str = (day or date.today()).isoformat()
     now_str = dt.now().isoformat(timespec="seconds")
     existing: list[dict] = []
@@ -274,7 +297,7 @@ def append_history(
     row: dict[str, Any] = {
         "date": today_str,
         "issue": issue_num,
-        "total_value_eur": round(summary["total_value_eur"], 2),
+        "total_value_eur": round(total, 2),
         "sp500_close": round(sp500_close, 4),
         "datetime": now_str,
         "source": source,
