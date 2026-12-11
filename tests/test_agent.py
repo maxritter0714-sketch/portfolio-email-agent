@@ -1544,10 +1544,20 @@ def test_lifetime_return_uses_all_cash_flows():
     lt = market.lifetime_return(1000.0, flows)
     assert lt["since"] == real_date(2022, 8, 16)
     assert lt["invested"] == pytest.approx(800.0)
-    assert lt["gain"] == pytest.approx(200.0)
-    assert lt["pct"] == pytest.approx(25.0)
+    assert lt["gain"] == pytest.approx(205.0)
+    assert lt["pct"] == pytest.approx(25.625)
     assert lt["income"] == pytest.approx(5.0)
     assert market.lifetime_return(1000.0, []) is None
+
+
+def test_lifetime_return_counts_a_dividend_once_whether_paid_out_or_reinvested():
+    base = [dict(date="2026-01-02", invested_eur=1000.0, income_eur=0.0)]
+    # Paid out: the depot value stays at 1000, the 10 lands on the cash account.
+    paid_out = base + [dict(date="2026-06-01", invested_eur=0.0, income_eur=10.0)]
+    # Reinvested: the depot value grows by 10, and so does the money paid in.
+    reinvested = base + [dict(date="2026-06-01", invested_eur=10.0, income_eur=10.0)]
+    assert market.lifetime_return(1000.0, paid_out)["gain"] == pytest.approx(10.0)
+    assert market.lifetime_return(1010.0, reinvested)["gain"] == pytest.approx(10.0)
 
 
 def test_value_vs_jan_line_appends_lifetime():
