@@ -37,7 +37,7 @@ def _lifetime_line(summary: dict) -> str:
     return (
         f"\nTotal gain since first purchase ({lt['since'].isoformat()}): "
         f"€{lt['gain']:+,.0f} ({lt['pct']:+.2f}%) on €{lt['invested']:,.0f} net paid in "
-        "(includes realised gains/losses; not time-weighted)"
+        "(includes realised gains/losses and dividends/interest received; not time-weighted)"
     )
 
 

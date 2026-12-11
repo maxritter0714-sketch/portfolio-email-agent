@@ -255,7 +255,7 @@ python import_cashflows.py --input data/finanzfluss_transactions.csv
 
 `cashflows.csv` holds only daily totals: money invested (buys minus sells), dividends and interest, and the number of one-off orders. Private spending, counterparties and transfers are dropped. Upload `cashflows.csv` (never the raw export) to the private data repo.
 
-With it, the masthead splits the value change into paid in vs market, and shows a **Total** return: today's value minus everything ever paid in, including realised gains of sold positions. This assumes every purchase ran through that one account. Holdings moved in from another broker would count as gains.
+With it, the masthead splits the value change into paid in vs market, and shows a **Total** return: today's value plus dividends and interest received, minus everything ever paid in, including realised gains of sold positions. This assumes every purchase ran through that one account. Holdings moved in from another broker would count as gains.
 
 ### 10 — Interactive dashboard (optional)
 
