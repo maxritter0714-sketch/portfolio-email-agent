@@ -800,24 +800,27 @@ def compute_allocation_drift(positions: list[dict], targets: dict) -> list[dict]
 
 # ── Lifetime return ────────────────────────────────────────────────────────────
 def lifetime_return(current_value: float, cashflows: list[dict]) -> dict | None:
-    """Gain since the first cash-flow booking: value minus everything net paid in.
+    """Gain since the first cash-flow booking: value plus income received minus everything net paid in.
 
     Unlike the cost-basis P&L this includes realised gains and losses of sold
-    positions. Assumes every purchase ran through the tracked cash account.
-    None without cash-flow data or when nothing was paid in.
+    positions. Dividends and interest count as gain: paid out, they are not in
+    the value; reinvested, their purchase counts as paid in, so without adding
+    them back they would cancel out. Assumes every purchase ran through the
+    tracked cash account. None without cash-flow data or when nothing was paid in.
     """
     if not cashflows:
         return None
     invested = sum(c["invested_eur"] for c in cashflows)
     if invested <= 0:
         return None
-    gain = current_value - invested
+    income = sum(c["income_eur"] for c in cashflows)
+    gain = current_value + income - invested
     return dict(
         since=date.fromisoformat(cashflows[0]["date"]),
         invested=invested,
         gain=gain,
         pct=gain / invested * 100,
-        income=sum(c["income_eur"] for c in cashflows),
+        income=income,
     )
 
 
