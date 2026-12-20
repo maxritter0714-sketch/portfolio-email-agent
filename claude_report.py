@@ -113,8 +113,11 @@ def _build_user_context(
         def m(key: str, spec: str = ".2f", scale: float = 1.0) -> str:
             return _metric(metrics, key, spec, scale)
 
+        window = ""
+        if metrics.get("window_start") and metrics.get("window_end"):
+            window = f": {metrics['window_start']} to {metrics['window_end']}, one year of daily data"
         metrics_text = (
-            f"\nADVANCED METRICS (today's holdings held unchanged over the last year)\n"
+            f"\nADVANCED METRICS (today's holdings held unchanged over the last year{window})\n"
             f"Sharpe Ratio: {m('sharpe')} | Sortino Ratio: {m('sortino')}\n"
             f"Beta vs S&P 500 ETF (EUR, weekly returns): {m('beta')} | "
             f"Alpha (annualized, vs S&P 500 ETF in EUR): {m('alpha', '+.2f', 100)}%\n"
@@ -347,7 +350,9 @@ _PROMPT_FORMATTING = (
     "from less than two years of history have wide confidence intervals — a single bull or "
     "bear phase dominates. Never write that short-history metrics 'confirm', 'prove', or "
     "'formally establish' outperformance. State the figure, note it is based on limited "
-    "history, and let the reader draw their own conclusion. "
+    "history, and let the reader draw their own conclusion. The ADVANCED METRICS cover "
+    "exactly the window named in their heading (one year); never describe them as based "
+    "on a longer or different period. "
     "YTD for holdings and the portfolio masthead is a weighted euro price return of "
     "current names this calendar year. Benchmark 1W/2W/1M/YTD figures are euro returns "
     "of US-listed ETFs tracking each index (SPY, QQQ, URTH), dividends included, so "

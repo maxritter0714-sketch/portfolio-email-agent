@@ -1018,6 +1018,32 @@ def test_beta_uses_weekly_returns_so_one_day_lag_does_not_hide_comovement(monkey
     assert result["beta_13w"] is not None and result["beta_26w"] is not None
 
 
+def test_metrics_name_the_window_they_cover(monkeypatch):
+    idx = pd.bdate_range("2025-01-02", periods=80)
+    walk = _random_walk(idx, seed=21)
+    monkeypatch.setattr(market, "_hist_cache", {"AAA": walk, SP500_ETF: walk, WORLD_ETF: walk})
+    positions = [{"ticker": "AAA", "name": "Alpha", "value_eur": 1000.0, "pl_pct": 1.0, "currency": "EUR"}]
+    result = compute_advanced_metrics(positions, {"EUR": 1.0})
+    # The first close only starts the first return.
+    assert result["window_start"] == idx[1].date().isoformat()
+    assert result["window_end"] == idx[-1].date().isoformat()
+
+
+def test_prompt_metrics_heading_names_the_window():
+    from claude_report import _build_user_context
+    summary = dict(total_value_eur=1000.0, total_pl_eur=0.0, total_pl_pct=0.0, weekly_pct=0.0,
+                   fortnight_pct=0.0, monthly_pct=0.0, ytd_pct=0.0)
+    metrics = dict(sharpe=0.5, window_start="2025-12-22", window_end="2026-12-18")
+    text = _build_user_context(positions=[], summary=summary, benchmarks=[], port_news=[],
+                               gen_news=[], metrics=metrics)
+    assert "over the last year: 2025-12-22 to 2026-12-18, one year of daily data)" in text
+
+
+def test_system_prompt_forbids_a_longer_history_claim():
+    import claude_report
+    assert "never describe them as based on a longer or different period" in claude_report._PROMPT_FORMATTING
+
+
 def test_email_metrics_equal_the_dashboard_engine(monkeypatch):
     # Same prices in, same figures out: the email must not drift from analytics.risk_stats.
     import analytics as an

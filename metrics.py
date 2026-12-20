@@ -158,6 +158,9 @@ def compute_advanced_metrics(positions: list[dict], fx_rates: dict[str, float]) 
         vol_30d=_trailing_vol(pr, 30, TDAYS),
     )
     metrics = {key: _finite(value) for key, value in metrics.items()}
+    # The window the figures cover, so the report can't claim a longer history.
+    metrics["window_start"] = stats["start"]
+    metrics["window_end"] = port_ret.index[-1].date().isoformat()
     log.info("Metrics: %s", ", ".join(
         f"{key}={metrics[key]:.2f}" for key in ("sharpe", "beta", "max_drawdown", "var_95")
         if metrics[key] is not None
