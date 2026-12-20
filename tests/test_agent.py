@@ -1075,6 +1075,36 @@ def test_window_pct_follows_daily_fx_when_usd_price_is_flat(monkeypatch):
     assert weekly == pytest.approx(25.0)
 
 
+def _fx_bars(dates, opens, closes):
+    return pd.DataFrame({"Open": opens, "Close": closes}, index=pd.DatetimeIndex(dates))
+
+
+def test_fx_rate_at_close_is_the_next_bars_open():
+    # Thu, Fri, Mon: Friday's close is the Monday bar's open, not Friday's own bar.
+    bars = _fx_bars(["2026-12-17", "2026-12-18", "2026-12-21"],
+                    [1.0678, 1.0733, 1.0669], [1.0672, 1.0731, 1.0675])
+    rates = market._rates_at_close(bars)
+    assert list(rates.index) == list(bars.index)
+    assert rates.tolist() == pytest.approx([1.0733, 1.0669, 1.0675])
+
+
+def test_fx_rate_at_close_skips_a_zero_open():
+    bars = _fx_bars(["2026-12-17", "2026-12-18"], [1.07, 0.0], [1.06, 1.08])
+    # No usable next open: the day keeps its own bar.
+    assert market._rates_at_close(bars).tolist() == pytest.approx([1.06, 1.08])
+
+
+def test_fx_series_converts_eurusd_at_the_close(monkeypatch):
+    idx = pd.DatetimeIndex(["2026-12-17", "2026-12-18", "2026-12-21"]).tz_localize("Europe/London")
+    bars = pd.DataFrame({"Open": [1.0, 1.25, 0.8], "Close": [1.0, 1.25, 0.5]}, index=idx)
+    monkeypatch.setattr(market.yf, "Ticker", lambda sym: SimpleNamespace(history=lambda period: bars))
+    monkeypatch.setattr(market, "_fx_hist_cache", {})
+    rates = market._fx_series("USD")
+    # EUR per USD = 1 / EURUSD, each day at the next bar's open.
+    assert rates.tolist() == pytest.approx([0.8, 1.25, 2.0])
+    assert rates.index[0] == pd.Timestamp("2026-12-17")
+
+
 def test_risk_free_rate_default(monkeypatch):
     monkeypatch.delenv("RISK_FREE_RATE", raising=False)
     assert risk_free_rate() == pytest.approx(0.035)

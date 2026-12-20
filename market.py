@@ -223,8 +223,28 @@ def _naive_dates(series: pd.Series) -> pd.Series:
     return out
 
 
+def _rates_at_close(bars: pd.DataFrame) -> pd.Series:
+    """Daily FX rate at each day's close, from Yahoo's daily bars (dates already naive).
+
+    Yahoo's daily FX bar for day D starts at about midnight CET: its Open is the
+    rate just after the previous day's close, and a finished bar's Close barely
+    differs from it. So day D takes the next bar's Open (for a Friday, the
+    weekend or Monday bar). The newest day has no next bar yet and keeps its
+    Close, the latest rate there is.
+    """
+    close = bars["Close"].astype(float)
+    if len(bars) < 2:
+        return close
+    opens = bars["Open"].astype(float)
+    at_close = opens.where(opens > 0).shift(-1)  # Yahoo sometimes reports Open 0
+    return at_close.fillna(close)
+
+
 def _fx_series(currency: str, period: str = "1y") -> pd.Series | None:
-    """Daily EUR per 1 unit of `currency` over `period`. None means use a constant fallback."""
+    """Daily EUR per 1 unit of `currency` at each day's close, over `period`.
+
+    None means use a constant fallback.
+    """
     ccy = "GBP" if currency in ("GBp", "GBX") else currency
     if ccy == "EUR":
         return None
@@ -238,9 +258,10 @@ def _fx_series(currency: str, period: str = "1y") -> pd.Series | None:
         return None
     try:
         sym, invert = pair
-        hist = yf.Ticker(sym).history(period=period)["Close"].dropna()
-        rates = (1.0 / hist) if invert else hist
-        rates = _naive_dates(rates)
+        bars = yf.Ticker(sym).history(period=period)[["Open", "Close"]].dropna()
+        bars.index = _naive_dates(bars["Close"]).index
+        rates = _rates_at_close(bars)
+        rates = (1.0 / rates) if invert else rates
         _fx_hist_cache[key] = rates
         return rates
     except Exception as exc:
@@ -258,7 +279,7 @@ def _constant_eur_rate(currency: str, fx_rates: dict[str, float]) -> float:
 
 
 def eur_rate_on(currency: str, day: date, fx_rates: dict[str, float]) -> float:
-    """EUR per unit of `currency` at the FX close of `day` (or the last one before it).
+    """EUR per unit of `currency` after the close of `day` (or the last day before it).
 
     The same daily rate `_to_eur_close` uses for holdings, so a price converted
     with it lines up with the portfolio's EUR values for that day.
