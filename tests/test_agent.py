@@ -1065,6 +1065,16 @@ def test_fetch_benchmarks_requests_eur_returns(monkeypatch):
     assert all(rates is fx and to_eur for _, rates, to_eur in calls)
 
 
+def test_window_pct_follows_daily_fx_when_usd_price_is_flat(monkeypatch):
+    idx = pd.bdate_range("2025-01-02", periods=8)
+    usd = pd.Series(100.0, index=idx)
+    fx = pd.Series([0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 1.0], index=idx)
+    monkeypatch.setattr(market, "_fx_hist_cache", {"USD": fx})
+    eur = _to_eur_close(usd, "USD", {"USD": 0.9})
+    weekly = _window_pct(eur, 6)
+    assert weekly == pytest.approx(25.0)
+
+
 def _fx_bars(dates, opens, closes):
     return pd.DataFrame({"Open": opens, "Close": closes}, index=pd.DatetimeIndex(dates))
 
@@ -1093,16 +1103,6 @@ def test_fx_series_converts_eurusd_at_the_close(monkeypatch):
     # EUR per USD = 1 / EURUSD, each day at the next bar's open.
     assert rates.tolist() == pytest.approx([0.8, 1.25, 2.0])
     assert rates.index[0] == pd.Timestamp("2026-12-17")
-
-
-def test_window_pct_follows_daily_fx_when_usd_price_is_flat(monkeypatch):
-    idx = pd.bdate_range("2025-01-02", periods=8)
-    usd = pd.Series(100.0, index=idx)
-    fx = pd.Series([0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 1.0], index=idx)
-    monkeypatch.setattr(market, "_fx_hist_cache", {"USD": fx})
-    eur = _to_eur_close(usd, "USD", {"USD": 0.9})
-    weekly = _window_pct(eur, 6)
-    assert weekly == pytest.approx(25.0)
 
 
 def test_risk_free_rate_default(monkeypatch):
