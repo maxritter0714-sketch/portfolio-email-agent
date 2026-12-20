@@ -67,6 +67,13 @@ def _metric(metrics: dict, key: str, spec: str = ".2f", scale: float = 1.0) -> s
 
 
 # ── Claude analysis ───────────────────────────────────────────────────────────
+def _local_ytd_note(bench: dict) -> str:
+    """` (YTD in USD +7.85%, no FX effect)` when the benchmark carries its own-currency YTD."""
+    if bench.get("ytd_local_pct") is None or not bench.get("currency"):
+        return ""
+    return f" (YTD in {bench['currency']} {bench['ytd_local_pct']:+.2f}%, no FX effect)"
+
+
 def _build_user_context(
     *,
     positions: list[dict],
@@ -90,6 +97,7 @@ def _build_user_context(
     )
     bench_text = "\n".join(
         f"- {b['name']}: 1W {b['weekly_pct']:+.2f}% 2W {b['fortnight_pct']:+.2f}% 1M {b['monthly_pct']:+.2f}% YTD {b['ytd_pct']:+.2f}%"
+        f"{_local_ytd_note(b)}"
         for b in benchmarks
     )
     port_news_text = "\n".join(
@@ -290,7 +298,12 @@ _PROMPT_STRUCTURE = (
     "World. ALWAYS cite all three benchmarks — do not omit one because it makes the "
     "comparison look worse. ALWAYS compare the same time period: YTD vs YTD, or "
     "fortnight vs fortnight — never mix since-inception portfolio returns against "
-    "YTD benchmark returns. Reference Alpha and Beta where relevant. Where rolling "
+    "YTD benchmark returns. The first sentence that gives benchmark figures MUST say "
+    "they are in euro with dividends included, and give the S&P 500's YTD in US "
+    "dollars in brackets from BENCHMARKS, so the reader can match it with the figure "
+    "quoted in US media. Where the gap between euro and dollar return is large, say "
+    "in one clause that the exchange rate moved it. "
+    "Reference Alpha and Beta where relevant. Where rolling "
     "90d Sharpe or 13-week/26-week Beta diverge meaningfully from the full-period values, "
     "note whether risk-adjusted returns or market sensitivity are improving or "
     "deteriorating.\n"
@@ -317,8 +330,9 @@ _PROMPT_FORMATTING = (
     "Never use Markdown table syntax (pipe characters and dashes). "
     "Never use bullet points (- or *) — use plain paragraphs. "
     "When presenting benchmark comparisons or tabular data, write it as flowing prose sentences. "
-    "Example: 'The S&P 500 returned +8.35% YTD, Nasdaq 100 +11.42%, and MSCI World +8.48% — "
-    "all well below this portfolio\\'s +23.07%.' "
+    "Example: 'In euro and with dividends, the S&P 500 returned +8.35% YTD (+2.10% in "
+    "US dollars), Nasdaq 100 +11.42%, and MSCI World +8.48% — all well below this "
+    "portfolio\\'s +23.07%.' "
     "Do not use any HTML tags. "
     "All output must be plain text with Markdown bold (**text**) only. "
     "Use **bold** sparingly for headline figures. Be direct and concise. "

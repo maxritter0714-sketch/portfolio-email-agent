@@ -1065,6 +1065,55 @@ def test_fetch_benchmarks_requests_eur_returns(monkeypatch):
     assert all(rates is fx and to_eur for _, rates, to_eur in calls)
 
 
+def test_fetch_benchmarks_passes_own_currency_ytd(monkeypatch):
+    def fake_price_changes(symbol, fx_rates=None, convert_to_eur=False, as_of=None):
+        return market.PriceData(price=0.0, weekly_pct=1.0, fortnight_pct=2.0, monthly_pct=3.0,
+                                ytd_pct=18.0, currency="USD", ytd_local_pct=7.9)
+
+    monkeypatch.setattr(market, "get_price_changes", fake_price_changes)
+    result = market.fetch_benchmarks({"EUR": 1.0, "USD": 0.9})
+    assert all(b["ytd_local_pct"] == 7.9 and b["currency"] == "USD" for b in result)
+
+
+def test_get_price_changes_ytd_local_ignores_fx(monkeypatch):
+    year = real_date.today().year
+    idx = pd.DatetimeIndex([pd.Timestamp(year - 1, 12, 31), pd.Timestamp(year, 1, 2)])
+    hist = pd.DataFrame({"Close": [100.0, 110.0]}, index=idx)
+    fake = SimpleNamespace(history=lambda period: hist, info={},
+                           fast_info=SimpleNamespace(currency="USD"))
+    monkeypatch.setattr(market.yf, "Ticker", lambda symbol: fake)
+    monkeypatch.setattr(market, "_fill_unfinalized_close", lambda ticker, h: h)
+    # The euro falls from 1 USD to 0.5 USD: euro return doubles on top of the price move.
+    monkeypatch.setattr(market, "_fx_hist_cache", {"USD": pd.Series([1.0, 2.0], index=idx)})
+    quote = market.get_price_changes("SPY", fx_rates={"USD": 1.0}, convert_to_eur=True)
+    assert quote.ytd_local_pct == pytest.approx(10.0)
+    assert quote.ytd_pct == pytest.approx(120.0)
+
+
+def test_prompt_benchmarks_show_own_currency_ytd():
+    from claude_report import _build_user_context
+    summary = dict(total_value_eur=1000.0, total_pl_eur=0.0, total_pl_pct=0.0, weekly_pct=0.0,
+                   fortnight_pct=0.0, monthly_pct=0.0, ytd_pct=0.0)
+    bench = dict(name="S&P 500", weekly_pct=0.0, fortnight_pct=0.0, monthly_pct=0.0,
+                 ytd_pct=18.07, ytd_local_pct=7.85, currency="USD")
+    text = _build_user_context(positions=[], summary=summary, benchmarks=[bench],
+                               port_news=[], gen_news=[], metrics={})
+    assert "YTD +18.07% (YTD in USD +7.85%, no FX effect)" in text
+
+
+def test_prompt_benchmark_line_without_own_currency_ytd_stays_plain():
+    from claude_report import _local_ytd_note
+    assert _local_ytd_note(dict(name="S&P 500", ytd_pct=1.0)) == ""
+
+
+def test_system_prompt_asks_for_euro_and_dollar_benchmark_note():
+    import claude_report
+    text = " ".join(v for k, v in vars(claude_report).items()
+                    if k.startswith("_PROMPT") and isinstance(v, str))
+    assert "in euro with dividends included" in text
+    assert "US dollars" in text
+
+
 def test_window_pct_follows_daily_fx_when_usd_price_is_flat(monkeypatch):
     idx = pd.bdate_range("2025-01-02", periods=8)
     usd = pd.Series(100.0, index=idx)

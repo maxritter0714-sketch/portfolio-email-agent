@@ -459,6 +459,7 @@ class PriceData:
     sector_weights: dict[str, float] = field(default_factory=dict)    # ETFs only
     holdings_weights: dict[str, float] = field(default_factory=dict)  # ETFs only
     dividends_ttm: float = 0.0  # per share over the last year, in the listing currency
+    ytd_local_pct: float = 0.0  # YTD in the listing currency, no FX effect
 
 
 def get_price_changes(
@@ -495,6 +496,7 @@ def get_price_changes(
     fortnight_pct = _window_pct(close_for_pct, _FORTNIGHT_BARS)
     monthly_pct = _window_pct(close_for_pct, 22)
     ytd_pct = _ytd_pct_from_close(close_for_pct, date.today().year)
+    ytd_local_pct = _ytd_pct_from_close(hist["Close"], date.today().year)
 
     try:
         info = ticker.info
@@ -532,7 +534,7 @@ def get_price_changes(
         price=current, weekly_pct=weekly_pct, fortnight_pct=fortnight_pct,
         monthly_pct=monthly_pct, ytd_pct=ytd_pct, currency=currency, info=info,
         sector_weights=sector_weights, holdings_weights=holdings_weights,
-        dividends_ttm=dividends_ttm,
+        dividends_ttm=dividends_ttm, ytd_local_pct=ytd_local_pct,
     )
 
 
@@ -691,7 +693,11 @@ def sp500_index_close() -> pd.Series | None:
 
 
 def fetch_benchmarks(fx_rates: dict[str, float], as_of: date | None = None) -> list[dict]:
-    """Benchmark returns in EUR up to `as_of`, so they compare like-for-like with the portfolio."""
+    """Benchmark returns in EUR up to `as_of`, so they compare like-for-like with the portfolio.
+
+    `ytd_local_pct` is the same YTD in the ETF's own currency: it shows the reader
+    how much of the euro figure is exchange rate.
+    """
     results = []
     for symbol, label in BENCHMARKS:
         try:
@@ -699,10 +705,12 @@ def fetch_benchmarks(fx_rates: dict[str, float], as_of: date | None = None) -> l
             results.append(
                 dict(symbol=symbol, name=label, weekly_pct=quote.weekly_pct,
                      fortnight_pct=quote.fortnight_pct, monthly_pct=quote.monthly_pct,
-                     ytd_pct=quote.ytd_pct)
+                     ytd_pct=quote.ytd_pct, ytd_local_pct=quote.ytd_local_pct,
+                     currency=quote.currency)
             )
-            log.info("Benchmark %s: 1W %+.2f%% 1M %+.2f%% YTD %+.2f%%",
-                     label, quote.weekly_pct, quote.monthly_pct, quote.ytd_pct)
+            log.info("Benchmark %s: 1W %+.2f%% 1M %+.2f%% YTD %+.2f%% (%s %+.2f%%)",
+                     label, quote.weekly_pct, quote.monthly_pct, quote.ytd_pct,
+                     quote.currency, quote.ytd_local_pct)
         except Exception as exc:
             log.error("Failed to fetch benchmark %s: %s", symbol, exc)
     return results
