@@ -34,6 +34,7 @@ from claude_report import load_recommendations
 from history import _read_history
 from market import (
     BENCHMARK_ETFS,
+    _drop_price_spikes,
     _to_eur_close,
     fetch_portfolio_data,
     get_fx_rates,
@@ -86,7 +87,11 @@ NOTE_PATH = DATA_DIR / "dashboard_note.txt"
 # ── Data fetching ────────────────────────────────────────────────────────────
 
 def fetch_eur_prices(currencies: dict[str, str], fx_rates: dict[str, float]) -> pd.DataFrame:
-    """Dividend-adjusted daily closes in EUR (dates × tickers) over HISTORY_PERIOD."""
+    """Dividend-adjusted daily closes in EUR (dates × tickers) over HISTORY_PERIOD.
+
+    Single bad prints are dropped as in the email (ADR-028): one close of 3,962
+    instead of ~23 once turned the dashboard's 1Y return into +551 %.
+    """
     tickers = list(currencies)
     raw = yf.download(tickers, period=HISTORY_PERIOD, auto_adjust=True,
                       progress=False, threads=True)["Close"]
@@ -101,6 +106,7 @@ def fetch_eur_prices(currencies: dict[str, str], fx_rates: dict[str, float]) -> 
         if close.empty:
             log.warning("No long history for %s", ticker)
             continue
+        close = _drop_price_spikes(close, ticker)
         cols[ticker] = _to_eur_close(close, currency, fx_rates, fx_period=HISTORY_PERIOD)
     return pd.DataFrame(cols).sort_index()
 
