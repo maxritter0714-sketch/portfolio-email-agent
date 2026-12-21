@@ -1,12 +1,15 @@
 """Portfolio risk, momentum, and ETF look-through metrics."""
 from __future__ import annotations
 
+import io
 import logging
 import math
 import os
+from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
+import requests
 
 import market
 from analytics import (
@@ -15,25 +18,74 @@ from analytics import (
     returns_on_calendar,
     risk_stats,
     to_weekly,
+    window_rate,
 )
 from market import _to_eur_close
 
 log = logging.getLogger(__name__)
 
-DEFAULT_RISK_FREE = 0.035
+# Used only when the ECB can't be reached: its deposit facility rate as of Dec 2026.
+FALLBACK_RISK_FREE = 0.025
 MIN_HISTORY_DAYS = 60  # a holding with less history is left out of the risk figures
+ECB_DEPOSIT_RATE_URL = "https://data-api.ecb.europa.eu/service/data/FM/D.U2.EUR.4F.KR.DFR.LEV"
+SOURCE_ECB = "ECB deposit rate"
+SOURCE_FALLBACK = "fallback"
+SOURCE_OVERRIDE = "RISK_FREE_RATE"
 
 
-def risk_free_rate() -> float:
-    """Annual risk-free rate for Sharpe/Sortino/alpha. Override with RISK_FREE_RATE."""
-    raw = os.getenv("RISK_FREE_RATE", "")
-    if not raw.strip():
-        return DEFAULT_RISK_FREE
-    try:
-        return float(raw)
-    except ValueError:
-        log.warning("Invalid RISK_FREE_RATE=%r — using %.3f", raw, DEFAULT_RISK_FREE)
-        return DEFAULT_RISK_FREE
+def parse_ecb_rates(text: str) -> pd.Series:
+    """The ECB data portal's CSV (`detail=dataonly`) as daily annual rates, 2.5 % → 0.025."""
+    raw = pd.read_csv(io.StringIO(text))
+    if raw.empty or not {"TIME_PERIOD", "OBS_VALUE"} <= set(raw.columns):
+        raise ValueError("no TIME_PERIOD/OBS_VALUE rows in the ECB response")
+    rates = pd.Series(pd.to_numeric(raw["OBS_VALUE"], errors="coerce").to_numpy() / 100.0,
+                      index=pd.DatetimeIndex(pd.to_datetime(raw["TIME_PERIOD"])), name="risk_free")
+    return rates.dropna().sort_index()
+
+
+_ECB_ATTEMPTS = 2
+
+
+def fetch_ecb_deposit_rates(start: date) -> pd.Series | None:
+    """Daily ECB deposit facility rate from `start` on, or None when the portal can't be reached.
+
+    The portal sometimes takes 20 s or more for a query it hasn't answered
+    recently and is fast afterwards, so it gets a long read timeout and a second try.
+    """
+    for attempt in range(1, _ECB_ATTEMPTS + 1):
+        try:
+            resp = requests.get(
+                ECB_DEPOSIT_RATE_URL,
+                params={"format": "csvdata", "detail": "dataonly", "startPeriod": start.isoformat()},
+                timeout=(10, 60),
+            )
+            resp.raise_for_status()
+            rates = parse_ecb_rates(resp.text)
+            return rates if not rates.empty else None
+        except Exception as exc:
+            log.warning("Could not fetch the ECB deposit rate (attempt %d/%d: %s)",
+                        attempt, _ECB_ATTEMPTS, exc)
+    return None
+
+
+def risk_free_rates(start: date) -> tuple[float | pd.Series, str]:
+    """Risk-free rate for Sharpe, Sortino and alpha, and where it comes from.
+
+    RISK_FREE_RATE (annual, 0.025 = 2.5 %) overrides; otherwise the daily ECB
+    deposit rate since `start`, which each window averages over its own dates;
+    if the ECB can't be reached, FALLBACK_RISK_FREE with a warning.
+    """
+    raw = os.getenv("RISK_FREE_RATE", "").strip()
+    if raw:
+        try:
+            return float(raw), SOURCE_OVERRIDE
+        except ValueError:
+            log.warning("Invalid RISK_FREE_RATE=%r — ignored", raw)
+    rates = fetch_ecb_deposit_rates(start)
+    if rates is not None:
+        return rates, SOURCE_ECB
+    log.warning("Risk-free rate: ECB unavailable, using the fallback %.2f%%", FALLBACK_RISK_FREE * 100)
+    return FALLBACK_RISK_FREE, SOURCE_FALLBACK
 
 
 def _trailing(arr: np.ndarray, window: int) -> np.ndarray:
@@ -90,8 +142,6 @@ def compute_advanced_metrics(positions: list[dict], fx_rates: dict[str, float]) 
     Beta, alpha and correlation are against the S&P 500 ETF. A value that
     cannot be computed is None, never a neutral-looking default.
     """
-    risk_free = risk_free_rate()
-
     log.info("Computing advanced metrics…")
 
     total_val = sum(p["value_eur"] for p in positions)
@@ -133,6 +183,7 @@ def compute_advanced_metrics(positions: list[dict], fx_rates: dict[str, float]) 
         return {}
     bench_ret = returns_on_calendar(bench, px.index).reindex(port_ret.index).fillna(0.0)
 
+    risk_free, risk_free_source = risk_free_rates(port_ret.index[0].date() - timedelta(days=10))
     stats = risk_stats(port_ret, bench_ret["sp500"], bench_ret["world"], risk_free)
     if not stats:
         log.warning("Not enough history for metrics")
@@ -151,8 +202,9 @@ def compute_advanced_metrics(positions: list[dict], fx_rates: dict[str, float]) 
         sharpe=stats["sharpe"], sortino=stats["sortino"], beta=stats["beta"], alpha=stats["alpha"],
         volatility=stats["volatility"], max_drawdown=stats["max_dd"], calmar=stats["calmar"],
         var_95=stats["var_95"], correlation=stats["correlation"], hhi=hhi, win_rate=win_rate,
+        risk_free=stats["risk_free"],
         cvar_95=stats["cvar_95"],
-        sharpe_90d=_trailing_sharpe(pr, 90, risk_free, TDAYS),
+        sharpe_90d=_trailing_sharpe(pr, 90, window_rate(risk_free, port_ret.index[-90:]), TDAYS),
         beta_13w=_trailing_beta(pr_w, sr_w, 13) if enough_weeks else None,
         beta_26w=_trailing_beta(pr_w, sr_w, 26) if enough_weeks else None,
         vol_30d=_trailing_vol(pr, 30, TDAYS),
@@ -161,6 +213,7 @@ def compute_advanced_metrics(positions: list[dict], fx_rates: dict[str, float]) 
     # The window the figures cover, so the report can't claim a longer history.
     metrics["window_start"] = stats["start"]
     metrics["window_end"] = port_ret.index[-1].date().isoformat()
+    metrics["risk_free_source"] = risk_free_source
     log.info("Metrics: %s", ", ".join(
         f"{key}={metrics[key]:.2f}" for key in ("sharpe", "beta", "max_drawdown", "var_95")
         if metrics[key] is not None

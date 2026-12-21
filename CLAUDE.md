@@ -12,7 +12,7 @@ Stack: Python · yfinance · NewsAPI · Anthropic Claude · Gmail SMTP
 | `history.py` | `data/history.csv`: append a day's row, portfolio index (recent rows recomputed each run), value change since the first row |
 | `charts.py` | Matplotlib charts for the email; sector, region and currency exposure |
 | `portfolio_io.py` | Loads `data/` files (portfolio, targets, cashflows, unmapped ISINs) and the send cadence |
-| `metrics.py` | Sharpe/beta/momentum/look-through |
+| `metrics.py` | Sharpe/beta/momentum/look-through; risk-free rate = ECB deposit rate averaged per window (`RISK_FREE_RATE` overrides) |
 | `dashboard.py` | CLI: builds the interactive dashboard `output/dashboard.html` (prices only, no Claude) |
 | `analytics.py` | Pure backtest/risk/XIRR calculations for the dashboard |
 | `templates/dashboard.html` | Dashboard layout and JS (Plotly); data injected as JSON |

@@ -801,6 +801,21 @@ def _actionable_html(actionable_items: list[dict]) -> str:
     return actionable_html
 
 
+def _risk_free_note(metrics: dict) -> str:
+    """Which risk-free rate Sharpe, Sortino and alpha use; a warning when the ECB was unreachable."""
+    rate = metrics.get("risk_free")
+    if rate is None:
+        return ""
+    source = metrics.get("risk_free_source")
+    if source == "ECB deposit rate":
+        return (f"Sharpe, Sortino and alpha use the ECB deposit rate as the risk-free rate "
+                f"({rate * 100:.2f}% on average over the window).")
+    if source == "fallback":
+        return (f"The ECB deposit rate could not be fetched: Sharpe, Sortino and alpha use a "
+                f"fallback risk-free rate of {rate * 100:.2f}%.")
+    return f"Sharpe, Sortino and alpha use a fixed risk-free rate of {rate * 100:.2f}%."
+
+
 def _data_notes_html(
     holdings_as_of: date | None,
     breakdown: dict | None,
@@ -839,6 +854,8 @@ def _data_notes_html(
             "Beta and correlation use weekly returns, because Xetra and New York "
             "close at different times."
         )
+        if risk_free_note := _risk_free_note(metrics):
+            notes_parts.append(risk_free_note)
     if skipped:
         omitted = ", ".join(
             html.escape(s.get("ticker") or s.get("name") or "?") for s in skipped
