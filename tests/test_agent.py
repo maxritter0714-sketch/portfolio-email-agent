@@ -2072,3 +2072,18 @@ def test_positions_table_shows_weight_and_window_returns():
     row = html_out[html_out.index("<tbody>"):html_out.index("</tbody>")]
     for cell in (">25.0%<", ">€2,500<", ">+1.50%<", ">-2.50%<", ">+12.00%<", ">+30.00%<"):
         assert cell in row
+
+
+def test_dashboard_prices_drop_a_single_bad_last_print(monkeypatch):
+    import dashboard
+
+    idx = pd.bdate_range("2026-12-14", periods=5)
+    closes = pd.DataFrame({
+        "LCUJ.DE": [22.1, 22.1, 22.2, 22.9, 3962.37],   # bad print on the last day
+        "SXR8.DE": [711.3, 699.5, 699.1, 722.8, 724.0],
+    }, index=idx)
+    raw = pd.concat({"Close": closes}, axis=1)  # yf.download's (field, ticker) columns
+    monkeypatch.setattr(dashboard.yf, "download", lambda *a, **k: raw)
+    prices = dashboard.fetch_eur_prices({"LCUJ.DE": "EUR", "SXR8.DE": "EUR"}, {"EUR": 1.0})
+    assert prices["LCUJ.DE"].dropna().iloc[-1] == pytest.approx(22.9)
+    assert prices["SXR8.DE"].iloc[-1] == pytest.approx(724.0)
