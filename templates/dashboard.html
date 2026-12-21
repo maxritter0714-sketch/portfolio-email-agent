@@ -453,7 +453,7 @@ buttons("range-buttons",
   const rows = [
     ["cagr", "Return p.a.", "Compound annual growth rate over the window.", v => pct(v), [0, 0.12]],
     ["volatility", "Volatility", "Annualised standard deviation of daily returns — how much the value swings.", v => pct(v, 1, false), null],
-    ["sharpe", "Sharpe", `Return above the risk-free rate (${pct(DATA.risk_free, 1, false)}) per unit of volatility. Above 1 is good.`, v => num(v), [0, 1]],
+    ["sharpe", "Sharpe", `Return above the risk-free rate (ECB deposit rate, averaged over each window; ${pct(DATA.risk_free, 1, false)} over the whole backtest) per unit of volatility. Above 1 is good.`, v => num(v), [0, 1]],
     ["sortino", "Sortino", "Like Sharpe, but only counts downside swings as risk.", v => num(v), [0, 1.5]],
     ["max_dd", "Max drawdown", "Largest fall from a peak to a later low.", v => pct(v), [-0.40, -0.10]],
     ["calmar", "Calmar", "Return p.a. divided by the max drawdown: reward per worst-case pain.", v => num(v), [0, 1]],

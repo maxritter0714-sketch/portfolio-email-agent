@@ -10,7 +10,9 @@ import pytest
 import charts
 import history
 import market
+import metrics
 import portfolio_io
+from analytics import window_rate as an_window_rate
 from charts import _prepare_pie
 from claude_report import (
     _assert_analysis_complete,
@@ -39,6 +41,7 @@ from market import (
     to_eur_rate,
 )
 from metrics import (
+    FALLBACK_RISK_FREE,
     _trailing,
     _trailing_beta,
     _trailing_sharpe,
@@ -46,7 +49,8 @@ from metrics import (
     compute_advanced_metrics,
     compute_lookthrough_exposure,
     compute_momentum_scores,
-    risk_free_rate,
+    parse_ecb_rates,
+    risk_free_rates,
 )
 from news import (
     _extract_text_from_response,
@@ -1060,7 +1064,7 @@ def test_email_metrics_equal_the_dashboard_engine(monkeypatch):
     result = compute_advanced_metrics(positions, {"EUR": 1.0})
 
     port_ret, _ = an.buy_hold_returns(pd.DataFrame({"AAA": a, "BBB": b}), pd.Series(shares))
-    expected = an.risk_stats(port_ret, sp.pct_change().dropna(), world.pct_change().dropna(), risk_free_rate())
+    expected = an.risk_stats(port_ret, sp.pct_change().dropna(), world.pct_change().dropna(), FALLBACK_RISK_FREE)
     for email_key, engine_key in [
         ("sharpe", "sharpe"), ("sortino", "sortino"), ("beta", "beta"), ("alpha", "alpha"),
         ("volatility", "volatility"), ("max_drawdown", "max_dd"), ("calmar", "calmar"),
@@ -1180,19 +1184,76 @@ def test_fx_series_converts_eurusd_at_the_close(monkeypatch):
     assert rates.index[0] == pd.Timestamp("2026-12-17")
 
 
-def test_risk_free_rate_default(monkeypatch):
-    monkeypatch.delenv("RISK_FREE_RATE", raising=False)
-    assert risk_free_rate() == pytest.approx(0.035)
+_ECB_CSV = (
+    "KEY,FREQ,REF_AREA,CURRENCY,PROVIDER_FM,INSTRUMENT_FM,PROVIDER_FM_ID,DATA_TYPE_FM,TIME_PERIOD,OBS_VALUE\n"
+    "FM.D.U2.EUR.4F.KR.DFR.LEV,D,U2,EUR,4F,KR,DFR,LEV,2026-06-10,2.0\n"
+    "FM.D.U2.EUR.4F.KR.DFR.LEV,D,U2,EUR,4F,KR,DFR,LEV,2026-06-11,2.5\n"
+)
 
 
-def test_risk_free_rate_from_env(monkeypatch):
+def test_parse_ecb_rates_gives_daily_fractions():
+    rates = parse_ecb_rates(_ECB_CSV)
+    assert list(rates.index) == [pd.Timestamp("2026-06-10"), pd.Timestamp("2026-06-11")]
+    assert rates.tolist() == pytest.approx([0.02, 0.025])
+
+
+def test_parse_ecb_rates_rejects_an_empty_answer():
+    with pytest.raises(ValueError):
+        parse_ecb_rates("KEY,TIME_PERIOD,OBS_VALUE\n")
+
+
+def test_risk_free_rates_prefers_the_override(monkeypatch):
     monkeypatch.setenv("RISK_FREE_RATE", "0.04")
-    assert risk_free_rate() == pytest.approx(0.04)
+    monkeypatch.setattr(metrics, "fetch_ecb_deposit_rates", lambda start: pytest.fail("no fetch with an override"))
+    assert risk_free_rates(real_date(2026, 1, 1)) == (pytest.approx(0.04), "RISK_FREE_RATE")
 
 
-def test_risk_free_rate_invalid_falls_back(monkeypatch):
+def test_risk_free_rates_uses_the_ecb_series(monkeypatch):
+    ecb = parse_ecb_rates(_ECB_CSV)
+    monkeypatch.setattr(metrics, "fetch_ecb_deposit_rates", lambda start: ecb)
+    rates, source = risk_free_rates(real_date(2026, 1, 1))
+    assert source == "ECB deposit rate" and rates is ecb
+
+
+def test_risk_free_rates_falls_back_when_the_ecb_is_down():
+    assert risk_free_rates(real_date(2026, 1, 1)) == (pytest.approx(FALLBACK_RISK_FREE), "fallback")
+
+
+def test_invalid_override_is_ignored_for_the_ecb(monkeypatch):
     monkeypatch.setenv("RISK_FREE_RATE", "nope")
-    assert risk_free_rate() == pytest.approx(0.035)
+    ecb = parse_ecb_rates(_ECB_CSV)
+    monkeypatch.setattr(metrics, "fetch_ecb_deposit_rates", lambda start: ecb)
+    assert risk_free_rates(real_date(2026, 1, 1))[1] == "ECB deposit rate"
+
+
+def test_metrics_report_the_ecb_rate_averaged_over_their_window(monkeypatch):
+    idx = pd.bdate_range("2025-01-02", periods=80)
+    walk = _random_walk(idx, seed=31)
+    monkeypatch.setattr(market, "_hist_cache", {"AAA": walk, SP500_ETF: walk, WORLD_ETF: walk})
+    # 2 % for the first half of the window, 3 % after: the average lands between.
+    days = pd.date_range(idx[0] - pd.Timedelta(days=10), idx[-1])
+    ecb = pd.Series(np.where(days < idx[40], 0.02, 0.03), index=days)
+    monkeypatch.setattr(metrics, "fetch_ecb_deposit_rates", lambda start: ecb)
+    positions = [{"ticker": "AAA", "name": "Alpha", "value_eur": 1000.0, "pl_pct": 1.0, "currency": "EUR"}]
+    result = compute_advanced_metrics(positions, {"EUR": 1.0})
+    assert result["risk_free_source"] == "ECB deposit rate"
+    assert 0.02 < result["risk_free"] < 0.03
+    assert result["risk_free"] == pytest.approx(an_window_rate(ecb, idx[1:]))
+
+
+def test_prompt_names_the_risk_free_rate():
+    from claude_report import _risk_free_line
+    line = _risk_free_line({"risk_free": 0.0245, "risk_free_source": "ECB deposit rate"})
+    assert line == "Risk-free rate for Sharpe/Sortino/Alpha: ECB deposit rate, 2.45% average over the window\n"
+    assert "ECB unavailable" in _risk_free_line({"risk_free": 0.025, "risk_free_source": "fallback"})
+    assert _risk_free_line({}) == ""
+
+
+def test_data_notes_warn_when_the_ecb_rate_was_unavailable():
+    from email_html import _risk_free_note
+    assert "could not be fetched" in _risk_free_note({"risk_free": 0.025, "risk_free_source": "fallback"})
+    assert "ECB deposit rate as the risk-free rate (2.45%" in _risk_free_note(
+        {"risk_free": 0.0245, "risk_free_source": "ECB deposit rate"})
 
 
 # ── _extract_text_from_response ───────────────────────────────────────────────

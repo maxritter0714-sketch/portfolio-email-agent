@@ -39,7 +39,7 @@ from market import (
     get_fx_rates,
     lifetime_return,
 )
-from metrics import compute_momentum_scores, risk_free_rate
+from metrics import compute_momentum_scores, risk_free_rates
 from paths import DATA_DIR, OUTPUT_DIR
 from portfolio_io import holdings_as_of, load_cashflows, load_portfolio
 from theme import (
@@ -221,7 +221,7 @@ def build_payload(
     bench_prices: pd.DataFrame,
     cashflows: list[dict],
     history: list[dict],
-    risk_free: float,
+    risk_free: float | pd.Series,
     today: date,
     fx_rates: dict[str, float],
     recs: list[dict] | None = None,
@@ -303,7 +303,7 @@ def build_payload(
     return dict(
         generated=dt.now().isoformat(timespec="minutes"),
         holdings_as_of=(d.isoformat() if (d := holdings_as_of()) else None),
-        risk_free=risk_free,
+        risk_free=an.window_rate(risk_free, port_ret.index),
         benchmarks={k: label for k, (_, label, _) in BENCHMARKS.items()},
         real=_real_record(total_value, cashflows, history, bench_prices, today),
         real_note=(NOTE_PATH.read_text(encoding="utf-8").strip() if NOTE_PATH.exists() else ""),
@@ -405,7 +405,7 @@ def main() -> None:
         bench_prices=bench,
         cashflows=load_cashflows(),
         history=_read_history(),
-        risk_free=risk_free_rate(),
+        risk_free=risk_free_rates(prices.index[0].date())[0],
         today=date.today(),
         fx_rates=fx_rates,
         recs=recs,

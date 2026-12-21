@@ -67,6 +67,17 @@ def _metric(metrics: dict, key: str, spec: str = ".2f", scale: float = 1.0) -> s
 
 
 # ── Claude analysis ───────────────────────────────────────────────────────────
+def _risk_free_line(metrics: dict) -> str:
+    """Prompt line naming the risk-free rate behind Sharpe, Sortino and alpha; empty if unknown."""
+    rate = metrics.get("risk_free")
+    if rate is None:
+        return ""
+    source = metrics.get("risk_free_source") or "fixed rate"
+    if source == "fallback":
+        source = "fallback rate (ECB unavailable)"
+    return f"Risk-free rate for Sharpe/Sortino/Alpha: {source}, {rate * 100:.2f}% average over the window\n"
+
+
 def _local_ytd_note(bench: dict) -> str:
     """` (YTD in USD +7.85%, no FX effect)` when the benchmark carries its own-currency YTD."""
     if bench.get("ytd_local_pct") is None or not bench.get("currency"):
@@ -118,6 +129,7 @@ def _build_user_context(
             window = f": {metrics['window_start']} to {metrics['window_end']}, one year of daily data"
         metrics_text = (
             f"\nADVANCED METRICS (today's holdings held unchanged over the last year{window})\n"
+            f"{_risk_free_line(metrics)}"
             f"Sharpe Ratio: {m('sharpe')} | Sortino Ratio: {m('sortino')}\n"
             f"Beta vs S&P 500 ETF (EUR, weekly returns): {m('beta')} | "
             f"Alpha (annualized, vs S&P 500 ETF in EUR): {m('alpha', '+.2f', 100)}%\n"

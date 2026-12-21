@@ -178,7 +178,23 @@ def capture_ratios(port: pd.Series, bench: pd.Series) -> tuple[float | None, flo
     return ratio(bm > 0), ratio(bm < 0)
 
 
-def risk_stats(port: pd.Series, sp500: pd.Series, world: pd.Series, risk_free: float) -> dict:
+def rate_on(rates: pd.Series, index: pd.Index) -> pd.Series:
+    """A daily annual-rate series on another calendar, carried over its gaps."""
+    return rates.reindex(rates.index.union(index)).ffill().bfill().reindex(index)
+
+
+def window_rate(risk_free: float | pd.Series, index: pd.Index) -> float:
+    """Annual risk-free rate for a window: a constant, or a rate series averaged over `index`.
+
+    A rate series is daily (e.g. the ECB deposit rate); averaging it over the
+    window lets a rate change midway count for the time it applied.
+    """
+    if not isinstance(risk_free, pd.Series):
+        return float(risk_free)
+    return float(rate_on(risk_free, index).mean())
+
+
+def risk_stats(port: pd.Series, sp500: pd.Series, world: pd.Series, risk_free: float | pd.Series) -> dict:
     """Return and risk figures for one window of aligned daily returns.
 
     Beta, alpha and correlation are measured against the S&P 500 (as in the
@@ -189,6 +205,7 @@ def risk_stats(port: pd.Series, sp500: pd.Series, world: pd.Series, risk_free: f
     df = pd.concat({"p": port, "s": sp500, "w": world}, axis=1).dropna()
     if len(df) < 60:
         return {}
+    risk_free = window_rate(risk_free, df.index)
     p, s, w = df["p"].to_numpy(), df["s"].to_numpy(), df["w"].to_numpy()
     wk = to_weekly(df).dropna()
     pw, sw, ww = wk["p"].to_numpy(), wk["s"].to_numpy(), wk["w"].to_numpy()
@@ -214,6 +231,7 @@ def risk_stats(port: pd.Series, sp500: pd.Series, world: pd.Series, risk_free: f
 
     return dict(
         start=df.index[0].date().isoformat(),
+        risk_free=risk_free,
         cagr=ann_ret,
         volatility=vol,
         sharpe=(mean_ann - risk_free) / vol if vol else None,
@@ -236,10 +254,12 @@ def risk_stats(port: pd.Series, sp500: pd.Series, world: pd.Series, risk_free: f
     )
 
 
-def rolling_stats(port: pd.Series, sp500: pd.Series, risk_free: float) -> dict[str, pd.Series]:
+def rolling_stats(port: pd.Series, sp500: pd.Series, risk_free: float | pd.Series) -> dict[str, pd.Series]:
     """Rolling 90d Sharpe, 30d volatility, 26-week beta and trailing 1-year return."""
     df = pd.concat({"p": port, "s": sp500}, axis=1).dropna()
     p = df["p"]
+    if isinstance(risk_free, pd.Series):
+        risk_free = rate_on(risk_free, p.index).rolling(90).mean()
     mean90 = p.rolling(90).mean() * TDAYS
     std90 = p.rolling(90).std() * np.sqrt(TDAYS)
     wk = to_weekly(df).dropna()

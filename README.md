@@ -338,7 +338,7 @@ python tools/readme_screenshots.py                 # needs: pip install playwrig
 | `history.py` | `data/history.csv`: append a day's row, portfolio index (recent rows recomputed each run), value change since the first row |
 | `charts.py` | Matplotlib charts for the email; sector, region and currency exposure |
 | `portfolio_io.py` | Loads `data/` files (portfolio, targets, cashflows, unmapped ISINs) and the send cadence |
-| `metrics.py` | Sharpe, beta, momentum, look-through exposure |
+| `metrics.py` | Sharpe, beta, momentum, look-through exposure; risk-free rate from the ECB deposit rate |
 | `news.py` | NewsAPI and relevance filter |
 | `claude_report.py` | Claude analysis, headline, recommendation memory |
 | `email_html.py`, `theme.py` | HTML email and shared colours |
